@@ -749,6 +749,39 @@ try {
         if ($null -ne $holder) { $holder.Dispose() }
     }
 
+    # 7в. Ротация state.tsv -> state-archive.tsv и дедупликация по вытесненному
+    # SHA-256 (P3.011). LLM не вызывается: при срабатывании дедупликации
+    # файл уходит в done\ с кодом 0, а при отсутствии срабатывания фейк
+    # вернул бы exit 1 и прогон упал бы.
+    $env:FAKE_OPENCODE_MODE = 'fail'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\dup-archived.txt'), $sampleText, $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'dup-archived.txt', '-StateMaxRows', '2')
+    Assert-True ($r.Code -eq 0) ("ротация state.tsv: exit=" + $r.Code + " " + $r.Output)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\dup-archived.txt')) "дубль должен уйти в done\ без вызова LLM."
+    $activeAfter = Get-StateRows
+    Assert-True ($activeAfter.Count -eq 2) ("после -StateMaxRows 2 в state.tsv ожидалось 2 строки, получено " + $activeAfter.Count)
+    $stateArchPath = Join-Path $tmpRoot 'state-archive.tsv'
+    Assert-True (Test-Path -LiteralPath $stateArchPath -PathType Leaf) "не создан state-archive.tsv."
+    $archAfter = @(Import-Csv -LiteralPath $stateArchPath -Delimiter "`t" -Encoding UTF8)
+    Assert-True ($archAfter.Count -ge 1) "в state-archive.tsv должны попасть вытесненные строки."
+    Assert-True ($null -ne ($archAfter | Where-Object { $_.file -eq 'sample.txt' })) "самая ранняя строка sample.txt должна быть в state-archive.tsv."
+    $dupArchRow = $activeAfter | Where-Object { $_.file -eq 'dup-archived.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $dupArchRow -and $dupArchRow.verdict_file -eq 'verdicts\sample.verdict.txt') ("дубль не унаследовал вердикт: " + $dupArchRow.verdict_file)
+
+    # 7г. Второй дубль того же текста: строки sample.txt в state.tsv уже нет
+    # (вытеснена в 7в), поэтому срабатывает именно ветка $archiveRows.
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\dup-archived-2.txt'), $sampleText, $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'dup-archived-2.txt', '-StateMaxRows', '2')
+    Assert-True ($r.Code -eq 0) ("дедупликация по архиву: exit=" + $r.Code + " " + $r.Output)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\dup-archived-2.txt')) "второй дубль должен уйти в done\ без вызова LLM."
+    $activeAfter2 = Get-StateRows
+    Assert-True ($activeAfter2.Count -eq 2) ("после второго прогона ожидалось 2 строки, получено " + $activeAfter2.Count)
+    Assert-True ($null -eq ($activeAfter2 | Where-Object { $_.file -eq 'sample.txt' })) "вытесненная строка не должна вернуться в state.tsv."
+    $dupArchRow2 = $activeAfter2 | Where-Object { $_.file -eq 'dup-archived-2.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $dupArchRow2 -and $dupArchRow2.status -eq 'скормил') "строка второго дубля не записана."
+    Assert-True ($dupArchRow2.verdict_file -eq 'verdicts\sample.verdict.txt') ('дедупликация по $archiveRows не унаследовала вердикт: ' + $dupArchRow2.verdict_file)
+    $env:FAKE_OPENCODE_MODE = ''
+
     # 8. Временные файлы state.tsv.<PID>.tmp не остаются
     $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -Filter 'state.tsv.*.tmp' -ErrorAction SilentlyContinue)
     Assert-True ($tmpStateFiles.Count -eq 0) ("остались временные файлы state: " + ($tmpStateFiles.Name -join ', '))

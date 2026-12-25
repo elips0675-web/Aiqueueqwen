@@ -6,6 +6,7 @@
   python round.py chat --project "Ai queue" --round 1 --base 1 --copy prompt
   python round.py chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
   python round.py --root D:\\ai-queue dialog --question "как связать opencode и Режим ИИ Google"
+  python round.py --root D:\\ai-queue sync --json
 """
 from pathlib import Path
 import argparse
@@ -248,6 +249,31 @@ def cmd_dialog(args, ui):
     return 0
 
 
+def cmd_sync(args, ui):
+    """P3.012: подхватить консольный прогон feed.ps1 в архив Анализ\\.
+
+    sync_archive_from_queue() берёт SAVE_LOCK и раскладывает вердикты/промты/
+    логи как плоской схемы (Вход\\<name>), так и записей queue-map.json
+    (Вердикт opencode\\<N>\\) — ровно то же, что делает кнопка «Обновить».
+    """
+    ui.sync_archive_from_queue()
+    payload = ui.archive_payload(light=True) or {}
+    summary = {
+        "synced": True,
+        "root": str(ui.ROOT),
+        "projects": len(payload.get("projects") or []),
+        "rows": len(payload.get("rows") or []),
+    }
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Синхронизировано: {summary['root']} "
+            f"(проектов: {summary['projects']}, строк архива: {summary['rows']})"
+        )
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="CLI раундов Google <-> OpenCode (через ui.py)")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -285,6 +311,12 @@ def build_parser():
                         help="сколько ждать завершения, с")
     dialog.add_argument("--json", action="store_true")
     dialog.set_defaults(func=cmd_dialog)
+
+    sync = sub.add_parser(
+        "sync", help="синхронизировать архив Анализ\\ из state.tsv и queue-map.json"
+    )
+    sync.add_argument("--json", action="store_true")
+    sync.set_defaults(func=cmd_sync)
     return parser
 
 

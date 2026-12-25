@@ -595,6 +595,44 @@ def main():
                 os.environ["DIALOG_LOG_DIR"] = old_dlg_dir
             shutil.rmtree(dlg_logs, ignore_errors=True)
 
+        # 20г. P3.012: CLI `round.py sync` подхватывает консольный прогон
+        # feed.ps1 (ui.py при этом не запускался) и раскладывает артефакты
+        cli_proj = tmp / "Анализ" / today / "Проекты" / "CliSync" / "Вход"
+        cli_proj.mkdir(parents=True, exist_ok=True)
+        cli_in = cli_proj / "2026-12-26_099__cli-sync.txt"
+        cli_text = "Вход консольного прогона\n"
+        cli_in.write_text(cli_text, encoding="utf-8", newline="\n")
+        (tmp / "inbox" / cli_in.name).write_text(cli_text, encoding="utf-8", newline="\n")
+        r_feed = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(tmp / "feed.ps1"), "-Root", str(tmp),
+             "-OnlyFile", cli_in.name],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_feed.returncode == 0,
+           f"консольный feed.ps1: {r_feed.returncode} {r_feed.stderr} {r_feed.stdout[-400:]}")
+        ok(not (tmp / "Анализ" / today / "Проекты" / "CliSync"
+                / "Вердикт opencode" / "1" / (cli_in.stem + ".verdict.txt")).is_file(),
+           "вердикт не должен появиться до sync — его раскладывает round.py")
+        r_sync = subprocess.run(
+            [sys.executable, "-B", str(HERE / "round.py"), "--root", str(tmp),
+             "sync", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_sync.returncode == 0,
+           f"round.py sync: {r_sync.returncode} {r_sync.stderr} {r_sync.stdout[-400:]}")
+        sync_info = json.loads(r_sync.stdout)
+        ok(sync_info.get("synced") is True and sync_info.get("root") == str(tmp),
+           f"неожиданный ответ round.py sync: {sync_info}")
+        synced_verdict = (tmp / "Анализ" / today / "Проекты" / "CliSync"
+                          / "Вердикт opencode" / "1" / (cli_in.stem + ".verdict.txt"))
+        ok(synced_verdict.is_file(),
+           f"round.py sync не разложил вердикт: {synced_verdict}")
+        ok("ACCEPT - test verdict" in synced_verdict.read_text(encoding="utf-8"),
+           "в разложенном вердикте нет ожидаемого итога")
+        synced_log = synced_verdict.with_name(cli_in.stem + ".log")
+        ok(synced_log.is_file(), f"round.py sync не разложил лог: {synced_log}")
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")

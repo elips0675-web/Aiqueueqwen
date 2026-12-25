@@ -31,9 +31,8 @@ P4.024 и P4.030. Главное новое — диалог «Режим ИИ G
 промт пишется во временный `.prompt` в `%TEMP%` и удаляется в `finally`.
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
-Открытые пункты: P3.011–P3.013 (автотест ротации `state.tsv`, синхронизация
-архива из консоли, очередь фоновых задач) и P4.001–P4.034 без P4.023/P4.024/
-P4.026/P4.029/P4.030 — всего `открыто / закрыто: 32 / 36`.
+Открытые пункты: P3.013 (очередь фоновых задач) и P4.001–P4.034 без
+P4.023/P4.024/P4.026/P4.029/P4.030 — всего `открыто / закрыто: 30 / 38`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -41,8 +40,8 @@ P4.026/P4.029/P4.030 — всего `открыто / закрыто: 32 / 36`.
 `feed.lock` — пустой файл (остаётся после запуска `feed.ps1`). На момент
 среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
 (`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
-соответственно 32 / 36 и 40 записей (AQ-001–AQ-007, P1.001–P1.014,
-P2.001–P2.004, P3.001–P3.010, P4.023/P4.024/P4.026/P4.029/P4.030).
+соответственно 30 / 38 и 42 записей (AQ-001–AQ-007, P1.001–P1.014,
+P2.001–P2.004, P3.001–P3.012, P4.023/P4.024/P4.026/P4.029/P4.030).
 
 ## 1. Назначение
 
@@ -361,7 +360,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   завершения `CURRENT_JOB` и печатает итог `ui.round_result`; `chat --project --round [--base] ... [--copy] [--model --text-file] [--json]`
   — показывает `ui.round_result`, сохраняет анализ модели через
   `ui.save_round_analysis`, копирует промт/вердикт через PowerShell
-  `Set-Clipboard` (UTF-8/Base64, `-EncodedCommand`). Своей логики путей и
+  `Set-Clipboard` (UTF-8/Base64, `-EncodedCommand`). `sync [--json]` —
+  вызывает `ui.sync_archive_from_queue()` (под `SAVE_LOCK`, та же раскладка,
+  что кнопка «Обновить») и печатает сводку `{synced, root, projects, rows}`
+  (P3.012). Своей логики путей и
   раскладки файлов нет; `--root` задаёт `AI_QUEUE_ROOT` до импорта `ui`.
 - Запуск `start-ui.cmd`: `@echo off`, `cd /d D:\ai-queue`,
   `python D:\ai-queue\ui.py`.
@@ -518,9 +520,10 @@ API-ключей через глобальный браузерный MCP `brows
 - Открытые пункты `Что доделать.txt` на срез 25.12.2026: P3.010 (пагинация
   `/api/archive`), P3.011 (ротация `state.tsv`), P3.012 (синхронизация
   архива из консоли), P3.013 (очередь фоновых задач вместо 409). На срез
-  26.12.2026: P3.010 закрыт (P3.011–P3.013 открыты, P3.011 сузлен до
-  автотеста — сама ротация написана) и открыт бэклог P4.001–P4.034 без
-  P4.023/P4.024/P4.026/P4.029/P4.030 — итого `открыто / закрыто: 32 / 36`.
+  26.12.2026: P3.010 закрыт, затем P3.011 (автотест ротации в
+  `test-feed.ps1` — сама ротация была написана) и P3.012 (CLI `round.py
+  sync`) закрыты, P3.013 остался открытым; открыт бэклог P4.001–P4.034 без
+  P4.023/P4.024/P4.026/P4.029/P4.030 — итого `открыто / закрыто: 30 / 38`.
 
 Проверено: `test-feed.ps1` — exit 0 («OK: test-feed.ps1 прошёл все
 проверки.»); `test-ui.py` — exit 0 (76 проверок, включая таймаут с убийством
@@ -536,9 +539,9 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 `--file` (P3.004 проверялся подменным CLI; поведение `--file` подтверждено
 ранее живыми P1.002/P1.003).
 
-Проверено 26.12.2026 (журнал AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026):
-`test-ui.py` —
-exit 0, **146 проверок**, включая семь сценариев диалога (валидация входа,
+Проверено 26.12.2026 (журнал AQ-007, P4.030, P4.024, P4.023, P4.029,
+P4.026, P3.011, P3.012): `test-ui.py` —
+exit 0, **153 проверки**, включая семь сценариев диалога (валидация входа,
 409 на повторный старт, «Стоп» после текущего хода, полный цикл 4 хода
 `google,deepseek,mimo,google` с агентами и моделями, сверка файлов корня до
 и после — ни одного нового файла, `===STATUS=== ACCEPT` на 2-м ходе, сбой и
@@ -547,7 +550,14 @@ exit 0, **146 проверок**, включая семь сценариев д�
 `ai-queue-dialog-*.prompt` в `%TEMP%` не осталось; сценарий 20в: лог хода в
 `DIALOG_LOG_DIR` со всеми секциями и промтом, `exit_code: timeout` в логе
 таймаута, каталог логов вне корня, история из 6 ходов свёрнута в сводку +
-полные ходы 3–6 с `…[обрезано]`); `node --check` JS — exit 0;
+полные ходы 3–6 с `…[обрезано]`) и сценарий 20г (`round.py sync` с
+`--json`: консольный прогон `feed.ps1` не создаёт вердикт сам по себе,
+после `sync` он разложен в `Вердикт opencode\1\` вместе с логом);
+`test-feed.ps1` — exit 0, включая сценарии 7в/7г (ротация
+`state.tsv` → `state-archive.tsv` при `-StateMaxRows 2`, в архиве самая
+ранняя строка, второй дубль уходит в `done\` через ветку `$archiveRows` с
+унаследованным вердиктом и без вызова LLM, вытесненная строка не
+возвращается в актив); `node --check` JS — exit 0;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
 Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
 проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
@@ -569,10 +579,11 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
   `/api/save` без проекта оставляет файл в `inbox\` (это его единственная
   копия). После завершения текущей задачи новый файл автоматически не
   запускается.
-- `sync_archive_from_queue()` вызывается только из `ui.py` после фонового
+- `sync_archive_from_queue()` в интерфейсе вызывается после фонового
   прогона; если `feed.ps1` запущен из консоли, архив сам не обновится до
   следующего действия в интерфейсе (кнопка «Обновить» его не синхронизирует,
-  только перечитывает).
+  только перечитывает) — раскладывает CLI-команда `round.py sync` (P3.012),
+  автоматически она не запускается.
 - `GET /api/archive` читает и отдаёт полные тексты всех артефактов сразу — на
   большом архиве JSON получается тяжёлым.
 - При изменении текста вердикта появляется новый `Вердикт opencode\<N>`;
@@ -599,8 +610,8 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
   `feed.ps1` за прогон обрабатывает все файлы `inbox\` (или один с `-OnlyFile`).
 - `state.tsv` растёт со временем; `-SyncOnly` не удаляет устаревшие строки.
   Ротация в `feed.ps1` уже есть (`-StateMaxRows = 500`, старые строки уходят
-  в `state-archive.tsv`, дедуп смотрит и в архив), но автотеста на неё нет —
-  это сузленный P3.011.
+  в `state-archive.tsv`, дедуп смотрит и в архив), автотест на неё —
+  сценарии 7в/7г в `test-feed.ps1` (P3.011 закрыт).
 - Вход всегда передаётся через `--file` (P3.004); поведение «файл как
   вложение + промт как текст сообщения» подтверждено живыми прогонами
   P1.002/P1.003, но при обновлении OpenCode CLI ветку стоит перепроверить.
@@ -608,8 +619,9 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
   префиксом `ПРИНЯТЬ` тоже попадёт в карантин; полной проверки смысла нет.
 - `test-feed.ps1`, `test-ui.py` и единая команда `check.cmd` теперь в
   репозитории (HTTP-проверки больше не живут во временной папке); CI по-прежнему
-  нет, отдельного CLI-теста `round.py` нет (проверялся вручную, функции
-  покрыты `test-ui.py`).
+  нет; из CLI `round.py` автотестом закрыт только `sync` (сценарий 20г
+  `test-ui.py` запускает `round.py sync` подпроцессом), `step`/`chat`/`dialog`
+  проверялись вручную, функции покрыты `test-ui.py`.
 
 ## 9. Что смотреть аудитору
 
@@ -625,7 +637,7 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
    `test-feed.ps1`, `ui.py` и `README.md`.
 5. Пробелы в тестах: `test-ui.py` и `check.cmd` в репозитории закрывают
    HTTP-проверки и единую команду со снимком `--check`; остаются CI и
-   отдельный CLI-тест `round.py`.
+   автотесты CLI `step`/`chat`/`dialog` (`sync` уже покрыт сценарием 20г).
 6. Новый оркестратор диалога (`ui.py`, `/api/dialog*`, `round.py dialog`):
    изоляция состояния под `DIALOG_LOCK` (лок нерекурсивный — уже была
    взаимоблокировка в `stop_dialog`), жизненный цикл временных
@@ -646,18 +658,18 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 23080 | 261 | нет | `a8862486ef6c91ad49ec3f0e11c6170b953384c344560a58ea60f1c367f64920` |
+| `README.md` | 23860 | 270 | нет | `cc37efe1062db08b3b1f6d85fae938b998a910da493827b75284903ef2efbea6` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
 | `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
-| `test-feed.ps1` | 16345 | 276 | да | `a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290` |
-| `test-ui.py` | 38307 | 635 | нет | `6e92017e072901e9054bc1b3604d1f3217b65260472ca0611a8f203742fb138a` |
+| `test-feed.ps1` | 19874 | 309 | да | `d3c641582d463615a2749127408d4fa49d8bf58b01f522adf5806eaaf3307782` |
+| `test-ui.py` | 40892 | 673 | нет | `0caf070a97c7a41918958ad25479df45c68f466c1f2eb02eb20e4fb08b809c8b` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
 | `ui.py` | 105753 | 2565 | нет | `eca917a55826d69bc9f2910803f2ed89e69065c23b11fd58c5e66865c3bee1f5` |
-| `round.py` | 12050 | 314 | нет | `29b9d63a01e2ac9e8b174d4abfe93f44d56131c8d6672a17a4cb6f4f300b5f02` |
-| `Что доделать.txt` | 15275 | 52 | нет | `0cd76a0e5fc74b640e8fd4f96b23450205574c4111629788cc8406fa9d7f6562` |
-| `Что сделано.txt` | 40338 | 45 | нет | `8bad1e33f8aea09b105e6d4c63a8b0ca70a781f9b46db30a16eabe3b6c9de8df` |
+| `round.py` | 13381 | 346 | нет | `936702dddb21b5894a70d1c36e74959a9b00715b7dd3e06a5b86287c3feb9d9f` |
+| `Что доделать.txt` | 14572 | 50 | нет | `25b266c5f419533cc85d11aaf6bd20999e8446c6aab1105f023ca7bfd80f722d` |
+| `Что сделано.txt` | 42386 | 47 | нет | `f0250d6a67eb672703c5b44cbb6e734a8ce8059147c7b9f8517ba0bd6f5da4cf` |
 
 ## Служебные файлы
 
@@ -1452,6 +1464,39 @@ try {
     } finally {
         if ($null -ne $holder) { $holder.Dispose() }
     }
+
+    # 7в. Ротация state.tsv -> state-archive.tsv и дедупликация по вытесненному
+    # SHA-256 (P3.011). LLM не вызывается: при срабатывании дедупликации
+    # файл уходит в done\ с кодом 0, а при отсутствии срабатывания фейк
+    # вернул бы exit 1 и прогон упал бы.
+    $env:FAKE_OPENCODE_MODE = 'fail'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\dup-archived.txt'), $sampleText, $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'dup-archived.txt', '-StateMaxRows', '2')
+    Assert-True ($r.Code -eq 0) ("ротация state.tsv: exit=" + $r.Code + " " + $r.Output)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\dup-archived.txt')) "дубль должен уйти в done\ без вызова LLM."
+    $activeAfter = Get-StateRows
+    Assert-True ($activeAfter.Count -eq 2) ("после -StateMaxRows 2 в state.tsv ожидалось 2 строки, получено " + $activeAfter.Count)
+    $stateArchPath = Join-Path $tmpRoot 'state-archive.tsv'
+    Assert-True (Test-Path -LiteralPath $stateArchPath -PathType Leaf) "не создан state-archive.tsv."
+    $archAfter = @(Import-Csv -LiteralPath $stateArchPath -Delimiter "`t" -Encoding UTF8)
+    Assert-True ($archAfter.Count -ge 1) "в state-archive.tsv должны попасть вытесненные строки."
+    Assert-True ($null -ne ($archAfter | Where-Object { $_.file -eq 'sample.txt' })) "самая ранняя строка sample.txt должна быть в state-archive.tsv."
+    $dupArchRow = $activeAfter | Where-Object { $_.file -eq 'dup-archived.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $dupArchRow -and $dupArchRow.verdict_file -eq 'verdicts\sample.verdict.txt') ("дубль не унаследовал вердикт: " + $dupArchRow.verdict_file)
+
+    # 7г. Второй дубль того же текста: строки sample.txt в state.tsv уже нет
+    # (вытеснена в 7в), поэтому срабатывает именно ветка $archiveRows.
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\dup-archived-2.txt'), $sampleText, $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'dup-archived-2.txt', '-StateMaxRows', '2')
+    Assert-True ($r.Code -eq 0) ("дедупликация по архиву: exit=" + $r.Code + " " + $r.Output)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\dup-archived-2.txt')) "второй дубль должен уйти в done\ без вызова LLM."
+    $activeAfter2 = Get-StateRows
+    Assert-True ($activeAfter2.Count -eq 2) ("после второго прогона ожидалось 2 строки, получено " + $activeAfter2.Count)
+    Assert-True ($null -eq ($activeAfter2 | Where-Object { $_.file -eq 'sample.txt' })) "вытесненная строка не должна вернуться в state.tsv."
+    $dupArchRow2 = $activeAfter2 | Where-Object { $_.file -eq 'dup-archived-2.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $dupArchRow2 -and $dupArchRow2.status -eq 'скормил') "строка второго дубля не записана."
+    Assert-True ($dupArchRow2.verdict_file -eq 'verdicts\sample.verdict.txt') ('дедупликация по $archiveRows не унаследовала вердикт: ' + $dupArchRow2.verdict_file)
+    $env:FAKE_OPENCODE_MODE = ''
 
     # 8. Временные файлы state.tsv.<PID>.tmp не остаются
     $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -Filter 'state.tsv.*.tmp' -ErrorAction SilentlyContinue)
@@ -4092,6 +4137,7 @@ endlocal
   python round.py chat --project "Ai queue" --round 1 --base 1 --copy prompt
   python round.py chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
   python round.py --root D:\\ai-queue dialog --question "как связать opencode и Режим ИИ Google"
+  python round.py --root D:\\ai-queue sync --json
 """
 from pathlib import Path
 import argparse
@@ -4334,6 +4380,31 @@ def cmd_dialog(args, ui):
     return 0
 
 
+def cmd_sync(args, ui):
+    """P3.012: подхватить консольный прогон feed.ps1 в архив Анализ\\.
+
+    sync_archive_from_queue() берёт SAVE_LOCK и раскладывает вердикты/промты/
+    логи как плоской схемы (Вход\\<name>), так и записей queue-map.json
+    (Вердикт opencode\\<N>\\) — ровно то же, что делает кнопка «Обновить».
+    """
+    ui.sync_archive_from_queue()
+    payload = ui.archive_payload(light=True) or {}
+    summary = {
+        "synced": True,
+        "root": str(ui.ROOT),
+        "projects": len(payload.get("projects") or []),
+        "rows": len(payload.get("rows") or []),
+    }
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Синхронизировано: {summary['root']} "
+            f"(проектов: {summary['projects']}, строк архива: {summary['rows']})"
+        )
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="CLI раундов Google <-> OpenCode (через ui.py)")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -4371,6 +4442,12 @@ def build_parser():
                         help="сколько ждать завершения, с")
     dialog.add_argument("--json", action="store_true")
     dialog.set_defaults(func=cmd_dialog)
+
+    sync = sub.add_parser(
+        "sync", help="синхронизировать архив Анализ\\ из state.tsv и queue-map.json"
+    )
+    sync.add_argument("--json", action="store_true")
+    sync.set_defaults(func=cmd_sync)
     return parser
 
 
@@ -4999,6 +5076,44 @@ def main():
                 os.environ["DIALOG_LOG_DIR"] = old_dlg_dir
             shutil.rmtree(dlg_logs, ignore_errors=True)
 
+        # 20г. P3.012: CLI `round.py sync` подхватывает консольный прогон
+        # feed.ps1 (ui.py при этом не запускался) и раскладывает артефакты
+        cli_proj = tmp / "Анализ" / today / "Проекты" / "CliSync" / "Вход"
+        cli_proj.mkdir(parents=True, exist_ok=True)
+        cli_in = cli_proj / "2026-12-26_099__cli-sync.txt"
+        cli_text = "Вход консольного прогона\n"
+        cli_in.write_text(cli_text, encoding="utf-8", newline="\n")
+        (tmp / "inbox" / cli_in.name).write_text(cli_text, encoding="utf-8", newline="\n")
+        r_feed = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(tmp / "feed.ps1"), "-Root", str(tmp),
+             "-OnlyFile", cli_in.name],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_feed.returncode == 0,
+           f"консольный feed.ps1: {r_feed.returncode} {r_feed.stderr} {r_feed.stdout[-400:]}")
+        ok(not (tmp / "Анализ" / today / "Проекты" / "CliSync"
+                / "Вердикт opencode" / "1" / (cli_in.stem + ".verdict.txt")).is_file(),
+           "вердикт не должен появиться до sync — его раскладывает round.py")
+        r_sync = subprocess.run(
+            [sys.executable, "-B", str(HERE / "round.py"), "--root", str(tmp),
+             "sync", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_sync.returncode == 0,
+           f"round.py sync: {r_sync.returncode} {r_sync.stderr} {r_sync.stdout[-400:]}")
+        sync_info = json.loads(r_sync.stdout)
+        ok(sync_info.get("synced") is True and sync_info.get("root") == str(tmp),
+           f"неожиданный ответ round.py sync: {sync_info}")
+        synced_verdict = (tmp / "Анализ" / today / "Проекты" / "CliSync"
+                          / "Вердикт opencode" / "1" / (cli_in.stem + ".verdict.txt"))
+        ok(synced_verdict.is_file(),
+           f"round.py sync не разложил вердикт: {synced_verdict}")
+        ok("ACCEPT - test verdict" in synced_verdict.read_text(encoding="utf-8"),
+           "в разложенном вердикте нет ожидаемого итога")
+        synced_log = synced_verdict.with_name(cli_in.stem + ".log")
+        ok(synced_log.is_file(), f"round.py sync не разложил лог: {synced_log}")
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
@@ -5202,8 +5317,10 @@ OpenCode в режиме только чтения и раскладывает �
   `input_mode: file` (вход всегда через `--file`), дубликат по SHA-256
   (строка-ссылка), `-OnlyFile` и дубль в другом раунде без обработки чужих
   файлов, повтор после ошибки, занятый `feed.lock` (exit 75), retry
-  `Write-State` при открытом читателем `state.tsv`; работает во временном
-  каталоге и не вызывает LLM.
+  `Write-State` при открытом читателем `state.tsv`, ротация `state.tsv` →
+  `state-archive.tsv` при `-StateMaxRows` и дедупликация по вытесненным
+  строкам (`$archiveRows`: второй дубль уходит в `done\` без вызова LLM);
+  работает во временном каталоге и не вызывает LLM.
 - `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
   `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
   коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
@@ -5233,11 +5350,15 @@ OpenCode в режиме только чтения и раскладывает �
   отклоняются (403, защита от DNS-rebinding), необработанная ошибка
   обработчика возвращает 500 JSON, а не обрыв соединения.
 - `round.py` — тонкая CLI-обёртка над функциями `ui.py` (`save_round_prompt`,
-  `start_round_run`, `round_result`, `save_round_analysis`): `step` сохраняет
+  `start_round_run`, `round_result`, `save_round_analysis`,
+  `sync_archive_from_queue`): `step` сохраняет
   ответ Google в `Промты гугл\<N>\<base>.txt` и с `--run` запускает
   `feed.ps1`, `chat` показывает итог раунда, сохраняет анализ модели
   (`--model`, `--text-file`) и копирует промт/вердикт в буфер обмена
   (`--copy prompt|verdict`); буфер передаётся через PowerShell в UTF-8/Base64.
+  `sync` раскладывает вердикты/промты/логи консольного прогона `feed.ps1`
+  в `Анализ\` — то же, что кнопка «Обновить» в интерфейсе, но из консоли
+  (P3.012): `python round.py --root <корень> sync [--json]`.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -5292,6 +5413,9 @@ python -m py_compile D:\ai-queue\ui.py D:\ai-queue\round.py
 python D:\ai-queue\round.py --root D:\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --copy prompt
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+
+# подхват консольного прогона feed.ps1 в архив Анализ\ (вердикты, промты, логи)
+python D:\ai-queue\round.py --root D:\ai-queue sync --json
 
 # диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов (ждёт и печатает транскрипт)
 python D:\ai-queue\round.py --root D:\ai-queue dialog --question "как связать opencode и Режим ИИ Google" --max-turns 9
@@ -5444,12 +5568,10 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 # Что доделать — очередь D:\ai-queue
 
 Срез: 26.12.2026.
-Открыто / закрыто: 32 / 36. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 30 / 38. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
 Остаток по внешнему аудиту снимка 25.12.2026 (оценка 8/10): P3.001–P3.010 закрыты, ниже — открытые дизайн-пункты.
 
-- [ ] P3.011 — state.tsv: автотест ротации — сама ротация в `feed.ps1` уже написана (`-StateMaxRows = 500`, строки уходят в `state-archive.tsv`, дедуп по `$archiveRows`), но в `test-feed.ps1` проверки нет | доказательство: сценарий test-feed.ps1 с малым `-StateMaxRows`
-- [ ] P3.012 — синхронизация архива при запуске feed.ps1 из консоли (сейчас sync_archive_from_queue вызывается только из ui.py; вариант: CLI-команда sync или вызов из round.py) | доказательство: будущий автотест
 - [ ] P3.013 — очередь фоновых задач вместо 409 при занятой задаче (опционально; сейчас второй запуск отклоняется) | доказательство: будущий test-ui.py-сценарий
 
 Остаток по аудиту тремя моделями (qwen / deepseek / гугл, `E:\Анализ Aiqueue\251226`), срез 25.12.2026.
@@ -5501,6 +5623,8 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
 
+26.12.2026 — P3.011 — автотест ротации `state.tsv` в `test-feed.ps1` (сценарии 7в/7г): прогон с `-StateMaxRows 2` вытесняет старые строки в `state-archive.tsv` (в архиве проверяется присутствие самой ранней `sample.txt`), в активном `state.tsv` остаётся ровно 2 строки; первый дубль текста наследует вердикт из активной строки, **второй** дубль (`dup-archived-2.txt`) — к этому моменту `sample.txt` уже вытеснена — уходит в `done\` через ветку `$archiveRows` с унаследованным `verdicts\sample.verdict.txt` и без вызова LLM (режим `FAKE_OPENCODE_MODE=fail`: без срабатывания дедупликации фейк вернул бы exit 1), вытесненная строка не возвращается в актив; LLM не вызывается, код возврата 0 (доказательство: `powershell -File test-feed.ps1` — exit 0, `check.cmd` — exit 0)
+26.12.2026 — P3.012 — `round.py` получил подкоманду `sync` (`cmd_sync`): вызывает `ui.sync_archive_from_queue()` (тот же `SAVE_LOCK`, что и кнопка «Обновить», раскладывает и плоскую схему `Вход\<name>`, и записи `Вердикт opencode\<N>\`) и печатает сводку `{synced, root, projects, rows}` при `--json` либо строку «Синхронизировано: …»; консольный прогон `feed.ps1` больше не требует запускать `ui.py` для раскладки вердиктов/промтов/логов в `Анализ\` (доказательство: сценарий 20г `test-ui.py` — вердикт появляется только после `round.py sync`, `--json` валиден, лог разложен; `check.cmd` — exit 0)
 26.12.2026 — P4.029 — `ui.py` `dialog_turn`: каждый ход пишет лог в каталог `DIALOG_LOG_DIR` (по умолчанию `%TEMP%\ai-queue-dialog-logs`, **вне** корня очереди — инвариант сценария 18 «диалог не создаёт файлы в ROOT» сохранён): `turn`, `who`, `agent`, `model`, `duration_s` (замер `time.monotonic()`), `exit_code`, `error`, секции `--- prompt ---`, `--- output ---`, `--- stderr ---`; запись через `atomic_write` (tmp + `os.replace`), сбой записи не роняет ход. Лог пишется **всегда** в `finally` — включая отсутствие `opencode` (ранний `return` перенесён внутрь `try`), `OSError` запуска, ненулевой `exit` и таймаут; при таймауте после `taskkill /T /F` забирается частичный вывод (`communicate(timeout=10)` + добивка после `kill`) и ставится `exit_code: timeout` (доказательство: `python -B test-ui.py` — 146 проверок, exit 0, сценарий 20в: лог хода 7 содержит все секции и промт с ролью, лог таймаута хода 8 — `exit_code: timeout`, каталог логов в `%TEMP%`, в корне `ai-queue-dialog-*` нет; `check.cmd` — exit 0)
 26.12.2026 — P4.026 — `ui.py` `dialog_prompt`: история в промте больше не копируется целиком — последние `DIALOG_MAX_HISTORY_TURNS = 4` хода идут полностью (с потолком `DIALOG_MAX_ENTRY_CHARS = 4000` симв. на запись и пометкой `…[обрезано]`), более ранние сворачиваются в блок `Краткая сводка ранних ходов:` по одной строке (`first_line`, `DIALOG_OLDER_LINE_CHARS = 240`) на ход — рост токенов перестаёт быть квадратичным, новые точки отказа не добавлены (доказательство: `python -B test-ui.py` — 146 проверок, exit 0, сценарий 20в: из 6 ходов по 5000 симв. в промте остаётся сводка ходов 1–2 и полные ходы 3–6 с обрезкой, длина промта < 20 000 симв.; `check.cmd` — exit 0)
 26.12.2026 — P4.030 — `ui.py` `dialog_turn`: промт хода пишется во временный файл `.prompt` в системном `%TEMP%` (префикс `ai-queue-dialog-`, дескриптор закрывается до старта процесса, файл удаляется в `finally`) и передаётся через `--file <tmp_path>` с фиксированной строкой `DIALOG_FILE_INSTRUCTION` вместо аргумента командной строки — `.cmd`-шим больше не раскрывает `%VAR%` и не ломает кавычки, плюс снимается лимит длины командной строки Windows (тема до 20 000 символов + вся история), корень очереди остаётся без файлов (доказательство: `python -B test-ui.py` — 124 проверки, exit 0, сценарий 20б: строка `вариант %PATH% и "кавычки" не ломается` дошла до промта без искажений, новых `ai-queue-dialog-*.prompt` в `%TEMP%` не осталось; `check.cmd` — exit 0)

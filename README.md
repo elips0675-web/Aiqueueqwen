@@ -24,8 +24,10 @@ OpenCode в режиме только чтения и раскладывает �
   `input_mode: file` (вход всегда через `--file`), дубликат по SHA-256
   (строка-ссылка), `-OnlyFile` и дубль в другом раунде без обработки чужих
   файлов, повтор после ошибки, занятый `feed.lock` (exit 75), retry
-  `Write-State` при открытом читателем `state.tsv`; работает во временном
-  каталоге и не вызывает LLM.
+  `Write-State` при открытом читателем `state.tsv`, ротация `state.tsv` →
+  `state-archive.tsv` при `-StateMaxRows` и дедупликация по вытесненным
+  строкам (`$archiveRows`: второй дубль уходит в `done\` без вызова LLM);
+  работает во временном каталоге и не вызывает LLM.
 - `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
   `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
   коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
@@ -55,11 +57,15 @@ OpenCode в режиме только чтения и раскладывает �
   отклоняются (403, защита от DNS-rebinding), необработанная ошибка
   обработчика возвращает 500 JSON, а не обрыв соединения.
 - `round.py` — тонкая CLI-обёртка над функциями `ui.py` (`save_round_prompt`,
-  `start_round_run`, `round_result`, `save_round_analysis`): `step` сохраняет
+  `start_round_run`, `round_result`, `save_round_analysis`,
+  `sync_archive_from_queue`): `step` сохраняет
   ответ Google в `Промты гугл\<N>\<base>.txt` и с `--run` запускает
   `feed.ps1`, `chat` показывает итог раунда, сохраняет анализ модели
   (`--model`, `--text-file`) и копирует промт/вердикт в буфер обмена
   (`--copy prompt|verdict`); буфер передаётся через PowerShell в UTF-8/Base64.
+  `sync` раскладывает вердикты/промты/логи консольного прогона `feed.ps1`
+  в `Анализ\` — то же, что кнопка «Обновить» в интерфейсе, но из консоли
+  (P3.012): `python round.py --root <корень> sync [--json]`.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -114,6 +120,9 @@ python -m py_compile D:\ai-queue\ui.py D:\ai-queue\round.py
 python D:\ai-queue\round.py --root D:\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --copy prompt
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+
+# подхват консольного прогона feed.ps1 в архив Анализ\ (вердикты, промты, логи)
+python D:\ai-queue\round.py --root D:\ai-queue sync --json
 
 # диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов (ждёт и печатает транскрипт)
 python D:\ai-queue\round.py --root D:\ai-queue dialog --question "как связать opencode и Режим ИИ Google" --max-turns 9
