@@ -1,24 +1,24 @@
 # Структура снимка D:\ai-queue
 
-Срез: 25.12.2026. Ветка git: `master`.
+Срез: 26.12.2026. Ветка git: `master`.
 
 ## Файлы проекта (13)
 
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 18437 | 216 | нет | `8022eba34db5040dd9876cbeee31b5ef0f73c81688a00ed1725090a87e1f365c` |
+| `README.md` | 20982 | 244 | нет | `e0f678fec9836c18cb7614b1cd3a9a4b1d17852a39c64e71cadcf0581ef8e4b4` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
 | `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
 | `test-feed.ps1` | 16345 | 276 | да | `a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290` |
-| `test-ui.py` | 23438 | 408 | нет | `e80fc4d4fa066f2579d1408cb36205089ce56f3fabb8dc98c7bc0add9baaa6b1` |
+| `test-ui.py` | 30807 | 526 | нет | `92b9e4c5765eff17d16133c58b07066bfd6a908eca82f89384798259fee3b269` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 83930 | 2071 | нет | `b52175e55a7cef92bdb73109ef4b9ffe786949965ded78ce3e67b8cf215d0f26` |
-| `round.py` | 9571 | 256 | нет | `eb0c42b0942701dacb36f9a399c7234eaa1b625594e2cc01c388b326d347db35` |
-| `Что доделать.txt` | 8802 | 30 | нет | `2f80dc9bba93f89c90a5b21476765c0786a98b7e78f2c2057645b2551ff9cfef` |
-| `Что сделано.txt` | 32937 | 39 | нет | `8c77f4acda77fe9cc0e7c39f822afe11d0a28fb8a23411f0cd2fea1834063e2d` |
+| `ui.py` | 97840 | 2415 | нет | `c2772a23f4ecef4fa170438383268608116427ddad659893712a9dd57f4211af` |
+| `round.py` | 11919 | 309 | нет | `9296a7087c0adfb0a89a83811d511cae67ef811f59a595cde4cd74b4e710979e` |
+| `Что доделать.txt` | 14140 | 48 | нет | `dad82786e80509c61a1cab25480c87a52109deb5a05f0711787341dce5db67e6` |
+| `Что сделано.txt` | 35040 | 40 | нет | `f7d469817cb011b5fcff99a9c5c3dee05cb648dc847c0d9ede5d9807649ca073` |
 
 ## Служебные файлы
 

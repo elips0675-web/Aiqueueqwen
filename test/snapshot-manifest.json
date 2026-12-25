@@ -5,8 +5,8 @@
   "label": "D:\\ai-queue — очередь разбора .txt",
   "root": "E:\\Aiqueue",
   "out": "test",
-  "date": "2026-12-25",
-  "dateHuman": "25.12.2026",
+  "date": "2026-12-26",
+  "dateHuman": "26.12.2026",
   "git": {
     "branch": "master"
   },
@@ -20,10 +20,10 @@
     },
     {
       "path": "README.md",
-      "bytes": 18437,
-      "lines": 216,
+      "bytes": 20982,
+      "lines": 244,
       "bom": false,
-      "sha256": "8022eba34db5040dd9876cbeee31b5ef0f73c81688a00ed1725090a87e1f365c"
+      "sha256": "e0f678fec9836c18cb7614b1cd3a9a4b1d17852a39c64e71cadcf0581ef8e4b4"
     },
     {
       "path": "agent-prompt.txt",
@@ -48,10 +48,10 @@
     },
     {
       "path": "test-ui.py",
-      "bytes": 23438,
-      "lines": 408,
+      "bytes": 30807,
+      "lines": 526,
       "bom": false,
-      "sha256": "e80fc4d4fa066f2579d1408cb36205089ce56f3fabb8dc98c7bc0add9baaa6b1"
+      "sha256": "92b9e4c5765eff17d16133c58b07066bfd6a908eca82f89384798259fee3b269"
     },
     {
       "path": "opencode.jsonc",
@@ -76,31 +76,31 @@
     },
     {
       "path": "ui.py",
-      "bytes": 83930,
-      "lines": 2071,
+      "bytes": 97840,
+      "lines": 2415,
       "bom": false,
-      "sha256": "b52175e55a7cef92bdb73109ef4b9ffe786949965ded78ce3e67b8cf215d0f26"
+      "sha256": "c2772a23f4ecef4fa170438383268608116427ddad659893712a9dd57f4211af"
     },
     {
       "path": "round.py",
-      "bytes": 9571,
-      "lines": 256,
+      "bytes": 11919,
+      "lines": 309,
       "bom": false,
-      "sha256": "eb0c42b0942701dacb36f9a399c7234eaa1b625594e2cc01c388b326d347db35"
+      "sha256": "9296a7087c0adfb0a89a83811d511cae67ef811f59a595cde4cd74b4e710979e"
     },
     {
       "path": "Что доделать.txt",
-      "bytes": 8802,
-      "lines": 30,
+      "bytes": 14140,
+      "lines": 48,
       "bom": false,
-      "sha256": "2f80dc9bba93f89c90a5b21476765c0786a98b7e78f2c2057645b2551ff9cfef"
+      "sha256": "dad82786e80509c61a1cab25480c87a52109deb5a05f0711787341dce5db67e6"
     },
     {
       "path": "Что сделано.txt",
-      "bytes": 32937,
-      "lines": 39,
+      "bytes": 35040,
+      "lines": 40,
       "bom": false,
-      "sha256": "8c77f4acda77fe9cc0e7c39f822afe11d0a28fb8a23411f0cd2fea1834063e2d"
+      "sha256": "f7d469817cb011b5fcff99a9c5c3dee05cb648dc847c0d9ede5d9807649ca073"
     }
   ],
   "tools": [
@@ -214,9 +214,9 @@
       "file": "02-structure.txt",
       "kind": "slice",
       "documents": 0,
-      "chars": 3073,
-      "tokens": 973,
-      "sha256": "f6ad958f22a83e1a83c6908005ce587d8716aa8903fd20429ecf8e8a7b19d805"
+      "chars": 3075,
+      "tokens": 974,
+      "sha256": "c3cc0bbe2f853af59a3c3c8c39413b0ff81796fb0c79ea122145b997cb205244"
     },
     {
       "file": "03-feed.txt",
@@ -224,15 +224,15 @@
       "documents": 2,
       "chars": 32816,
       "tokens": 9623,
-      "sha256": "4776b473f2b45beba8a42ef40aed424dc1eadc24af4cbb766c4a6976015e4abc"
+      "sha256": "e5e13a037b8a962b7a89f08964352c36db47329b5bc9e473ba32bbc3d1f03fee"
     },
     {
       "file": "04-ui.txt",
       "kind": "slice",
       "documents": 5,
-      "chars": 111106,
-      "tokens": 32179,
-      "sha256": "386aae93d615241121fbdeea53e140f08cbd53e874d83c471f2260eb5c9bf3b4"
+      "chars": 132213,
+      "tokens": 38481,
+      "sha256": "5bf2ead891a81f423fe516c69a25f333ec28a89de1b3864f7b2a64e26cb65579"
     },
     {
       "file": "05-agent-config.txt",
@@ -240,23 +240,23 @@
       "documents": 2,
       "chars": 5350,
       "tokens": 1781,
-      "sha256": "268da8735937a61c77eb4049f7b5772d6c03dfb16822e9a33e96256236807323"
+      "sha256": "b6fc3ecf4f82b682fc20c5cf54e43130ada8a12cfe6b9623e2b135b1f7561022"
     },
     {
       "file": "06-docs.txt",
       "kind": "slice",
       "documents": 4,
-      "chars": 42488,
-      "tokens": 14913,
-      "sha256": "78bfa91697f1db47d1843b69dfd8d241e8e8d195b3209b5f156bcc6d6c881091"
+      "chars": 49270,
+      "tokens": 17335,
+      "sha256": "143572d723271c4375cccaacb23298a4300ad76939d24ab77089a44500880af2"
     },
     {
       "file": "ALL-IN-ONE.txt",
       "kind": "all-in-one",
       "documents": 13,
-      "chars": 232277,
-      "tokens": 72494,
-      "sha256": "ec5f4fa565b2213434b3e13bc07df593cdc381e8c80066f0e454d676bde9a720"
+      "chars": 260168,
+      "tokens": 81218,
+      "sha256": "f44da5e2b142a7252918c0a3f33ddc4570fbf3022d4099a16ed597c9a80b133e"
     }
   ],
   "compactOutputs": [
@@ -272,17 +272,17 @@
       "file": "compact/02-code.txt",
       "kind": "compact",
       "documents": 7,
-      "chars": 143900,
-      "tokens": 41787,
-      "sha256": "e994760f60cc2e1f3245c0d413b125163f9a053fa3cb893dfd541781bf373c2d"
+      "chars": 165007,
+      "tokens": 48089,
+      "sha256": "a0350c75c8758eb2007da265cee6d4fc610887d3b93311da7bb464b87ba2a9ea"
     },
     {
       "file": "compact/03-config-docs.txt",
       "kind": "compact",
       "documents": 6,
-      "chars": 47780,
-      "tokens": 16674,
-      "sha256": "0fd20e319fa3f99ca91381210dc59014b367d7c88f95f3f9958d6c0b729c4031"
+      "chars": 54562,
+      "tokens": 19096,
+      "sha256": "949965f75e44112150a7a361034f79a5924084c44e33ab8ee661fffac93da3a6"
     }
   ],
   "readme": {

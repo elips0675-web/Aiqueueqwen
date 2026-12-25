@@ -114,6 +114,9 @@ python -m py_compile D:\ai-queue\ui.py D:\ai-queue\round.py
 python D:\ai-queue\round.py --root D:\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --copy prompt
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+
+# диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов (ждёт и печатает транскрипт)
+python D:\ai-queue\round.py --root D:\ai-queue dialog --question "как связать opencode и Режим ИИ Google" --max-turns 9
 ```
 
 API интерфейса (локально, `127.0.0.1`): `GET /api/archive` — строки архива
@@ -163,6 +166,13 @@ output, project, dateKey, round, base, file, result}`. Все `POST` требу�
   регистрирует файл (200). Пока задача идёт, второй запуск получает 409.
 - `GET /api/file?path=...` — файлы из `verdicts\`, `prompts\`, `logs\`,
   `done\`, `inbox\`, `failed\`.
+- `GET /api/dialog` — состояние диалога `{running, question, order, labels,
+  models, max_turns, turn, history, stop_reason, started_at, finished_at}`,
+  `history[]` — `{n, who, label, agent, model, ok, text, error}`.
+  `POST /api/dialog/start` (`question`, `maxTurns?` 1…100, `order?` массив из
+  `google|deepseek|mimo`) — запустить: 202, уже идёт — 409, неверные данные —
+  400. `POST /api/dialog/stop` — остановить после текущего хода: 202, не
+  запущен — 409.
 - Сохранение файлов, `next_filename()` и синхронизация архива защищены
   общей блокировкой `SAVE_LOCK`; состояние фоновой задачи — `JOB_LOCK`.
   Задача одна за раз; её исключение не оставляет `running=true` и попадает в
@@ -187,6 +197,24 @@ Google» через глобальный браузерный MCP `browse` в р
 «Режим ИИ», вводит вопрос в поле «Спросите Google» и читает ответ (итоговый
 URL содержит `udm=50`). Запись, shell, webfetch и выход за каталог агенту
 запрещены; `queue-readonly` не изменён.
+
+Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без единого txt-файла**:
+`ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`) и на каждый ход
+делает отдельный вызов `opencode run --agent <agent> --model <model> "<промт со
+всей историей>"`. Порядок по умолчанию `google → deepseek → mimo → …`
+(передаётся в `order`/`--order`), модели: `google-ai` и `queue-readonly` на
+`opencode/deepseek-v4.1-flash-free`, `queue-readonly` на
+`opencode/mimo-v2.6-flash-free`. Ни `inbox\`, ни `state.tsv`, ни
+`Промты гугл\<N>\` диалог не трогает — это проверяет `test-ui.py`. Ход
+deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯТЬ` (согласие) или
+`===STATUS=== ПРОДОЛЖИТЬ`; стоп — по согласию, по лимиту ходов (по умолчанию 9,
+`maxTurns` 1…100), по кнопке «Стоп» или по сбою хода (таймаут хода 420 с,
+`taskkill /T /F` как в `run_feed`). История живёт только в памяти процесса и
+пропадает при перезапуске `ui.py`; сам диалог не берёт `feed.lock`, поэтому
+одновременный прогон `feed.ps1` возможен (P4.019). Запуск из консоли:
+`python round.py --root <корень> dialog --question "…" [--max-turns N]
+[--order google,deepseek,mimo] [--timeout 1800] [--json]` — ждёт завершения и
+печатает транскрипт.
 
 ## Ведение документации
 

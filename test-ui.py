@@ -28,6 +28,17 @@ if "%FAKE_OPENCODE_MODE%"=="fail" (
 if "%FAKE_OPENCODE_MODE%"=="slow" (
   ping -n 4 127.0.0.1 >nul
 )
+if "%FAKE_OPENCODE_MODE%"=="dialog" (
+  echo %~3 %~5 >> "%FAKE_DIALOG_LOG%"
+  echo turn %~3 said: keep going
+  echo ===STATUS=== CONTINUE
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="dialog-accept" (
+  echo %~3 %~5 >> "%FAKE_DIALOG_LOG%"
+  echo ===STATUS=== ACCEPT
+  exit /b 0
+)
 if "%FAKE_OPENCODE_MODE%"=="prompt" (
   echo ```text
   echo ===VERDICT===
@@ -66,6 +77,10 @@ def main():
     old_path = os.environ.get("PATH", "")
     old_mode = os.environ.get("FAKE_OPENCODE_MODE")
     old_root = os.environ.get("AI_QUEUE_ROOT")
+    old_dialog_log = os.environ.get("FAKE_DIALOG_LOG")
+    # Лог аргументов фейка держим вне tmp: по нему проверяем, кого звал диалог,
+    # и он не должен мешать сверке «диалог не создал ни одного файла».
+    dialog_log = Path(tempfile.gettempdir()) / f"ai-queue-dialog-args-{os.getpid()}.log"
     server = None
     try:
         shutil.copy2(HERE / "feed.ps1", tmp / "feed.ps1")
@@ -75,6 +90,8 @@ def main():
         (bin_dir / "opencode.cmd").write_text(FAKE_CMD, encoding="ascii")
         os.environ["PATH"] = str(bin_dir) + os.pathsep + old_path
         os.environ["FAKE_OPENCODE_MODE"] = ""
+        dialog_log.unlink(missing_ok=True)
+        os.environ["FAKE_DIALOG_LOG"] = str(dialog_log)
         os.environ["AI_QUEUE_ROOT"] = str(tmp)
         sys.path.insert(0, str(HERE))
         import ui
@@ -378,7 +395,103 @@ def main():
         else:
             print("ПРЕДУПРЕЖДЕНИЕ: node не найден, проверка JS пропущена.")
 
-        # 16. Временные файлы не остались
+        # 16. Диалог Google <-> deepseek <-> mimo: история в памяти, ни одного txt-файла
+        def wait_dialog(timeout=60):
+            deadline = time.time() + timeout
+            while True:
+                st, d = req("GET", "/api/dialog")
+                if st != 200:
+                    raise AssertionError(f"/api/dialog: HTTP {st}")
+                if not d["running"]:
+                    return d
+                if time.time() > deadline:
+                    raise AssertionError("диалог не завершился за отведённое время")
+                time.sleep(0.2)
+
+        def snapshot():
+            return {str(p.relative_to(tmp)) for p in tmp.rglob("*")
+                    if p.is_file() and p.suffix != ".tmp" and "__pycache__" not in p.parts}
+
+        st, d = req("GET", "/api/dialog")
+        ok(st == 200 and d["running"] is False and d["history"] == [],
+           f"пустой диалог: {st} {d}")
+        st, _ = req("POST", "/api/dialog/start", {"question": "   "})
+        ok(st == 400, f"диалог без вопроса: ожидался 400, получен {st}")
+        st, _ = req("POST", "/api/dialog/start", {"question": "тема", "order": ["google", "gpt"]})
+        ok(st == 400, f"неизвестный участник: ожидался 400, получен {st}")
+        st, _ = req("POST", "/api/dialog/start", {"question": "тема", "maxTurns": 0})
+        ok(st == 400, f"maxTurns=0: ожидался 400, получен {st}")
+        st, _ = req("POST", "/api/dialog/stop", {})
+        ok(st == 409, f"стоп без запущенного диалога: ожидался 409, получен {st}")
+
+        # 17. Пока диалог идёт — второй старт 409; «Стоп» доводит до конца
+        os.environ["FAKE_OPENCODE_MODE"] = "slow"
+        st, data = req("POST", "/api/dialog/start", {"question": "медленный ход", "maxTurns": 5})
+        ok(st == 202 and data["running"], f"старт медленного диалога: {st} {data}")
+        st, _ = req("POST", "/api/dialog/start", {"question": "второй"})
+        ok(st == 409, f"повторный старт: ожидался 409, получен {st}")
+        st, data = req("POST", "/api/dialog/stop", {})
+        ok(st == 202, f"стоп: ожидался 202, получен {st}")
+        d = wait_dialog()
+        ok("остановлено" in d["stop_reason"], f"причина остановки: {d['stop_reason']}")
+        ok(d["turn"] <= 1, f"после стопа не должно быть лишних ходов: {d['turn']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 18. Полный цикл до лимита: порядок, агенты, модели, файлы не тронуты
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog"
+        before = snapshot()
+        st, data = req("POST", "/api/dialog/start",
+                       {"question": "связать opencode и Режим ИИ Google", "maxTurns": 4})
+        ok(st == 202 and data["running"], f"старт диалога: {st} {data}")
+        d = wait_dialog()
+        ok(d["turn"] == 4 and len(d["history"]) == 4,
+           f"ожидалось 4 хода: turn={d['turn']} history={len(d['history'])}")
+        ok([h["who"] for h in d["history"]] == ["google", "deepseek", "mimo", "google"],
+           f"порядок ходов: {[h['who'] for h in d['history']]}")
+        ok([h["agent"] for h in d["history"]]
+           == ["google-ai", "queue-readonly", "queue-readonly", "google-ai"],
+           f"агенты: {[h['agent'] for h in d['history']]}")
+        ok(d["history"][1]["model"].endswith("deepseek-v4.1-flash-free"),
+           f"модель deepseek: {d['history'][1]['model']}")
+        ok(d["history"][2]["model"].endswith("mimo-v2.6-flash-free"),
+           f"модель mimo: {d['history'][2]['model']}")
+        ok("лимит ходов" in d["stop_reason"], f"причина остановки: {d['stop_reason']}")
+        ok(all(h["ok"] for h in d["history"]), f"есть неудачные ходы: {d['history']}")
+        after = snapshot()
+        ok(after == before, f"диалог создал/изменил файлы: {sorted(after - before)}")
+        args_lines = [ln.split() for ln in
+                      dialog_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                      if ln.strip()]
+        ok(len(args_lines) == 4, f"фейк должен получить 4 вызова, получил {len(args_lines)}")
+        ok([a[0] for a in args_lines]
+           == ["google-ai", "queue-readonly", "queue-readonly", "google-ai"],
+           f"агенты в вызове фейка: {args_lines}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 19. Согласие: ===STATUS=== ACCEPT останавливает петлю до лимита
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-accept"
+        st, data = req("POST", "/api/dialog/start", {"question": "итог", "maxTurns": 9})
+        ok(st == 202, f"старт согласия: {st} {data}")
+        d = wait_dialog()
+        ok(len(d["history"]) == 2, f"ожидалось 2 хода (google + deepseek): {len(d['history'])}")
+        ok([h["who"] for h in d["history"]] == ["google", "deepseek"],
+           f"ходы согласия: {[h['who'] for h in d['history']]}")
+        ok("согласие" in d["stop_reason"] and "ACCEPT" in d["stop_reason"],
+           f"причина остановки: {d['stop_reason']}")
+        ok(d["turn"] < 9, f"лимит не должен быть исчерпан: {d['turn']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 20. Сбой хода (exit=1) останавливает петлю с понятной причиной
+        os.environ["FAKE_OPENCODE_MODE"] = "fail"
+        st, data = req("POST", "/api/dialog/start", {"question": "сбой", "maxTurns": 9})
+        ok(st == 202, f"старт сбоя: {st} {data}")
+        d = wait_dialog()
+        ok(len(d["history"]) == 1 and not d["history"][0]["ok"],
+           f"сбойный ход: {d['history']}")
+        ok("не выполнен" in d["stop_reason"], f"причина остановки: {d['stop_reason']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
 
@@ -397,6 +510,11 @@ def main():
             os.environ.pop("AI_QUEUE_ROOT", None)
         else:
             os.environ["AI_QUEUE_ROOT"] = old_root
+        if old_dialog_log is None:
+            os.environ.pop("FAKE_DIALOG_LOG", None)
+        else:
+            os.environ["FAKE_DIALOG_LOG"] = old_dialog_log
+        dialog_log.unlink(missing_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
 
 

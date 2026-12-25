@@ -5,6 +5,7 @@
   python round.py --root D:\\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
   python round.py chat --project "Ai queue" --round 1 --base 1 --copy prompt
   python round.py chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+  python round.py --root D:\\ai-queue dialog --question "как связать opencode и Режим ИИ Google"
 """
 from pathlib import Path
 import argparse
@@ -203,6 +204,45 @@ def cmd_chat(args, ui):
     return 0
 
 
+def _print_dialog(state: dict):
+    print(f"Тема: {state.get('question', '')}")
+    print(f"Порядок: {' -> '.join(state.get('labels') or [])}")
+    print(f"Ходов: {state.get('turn')} из {state.get('max_turns')}")
+    for h in state.get("history") or []:
+        print()
+        print(f"--- Ход {h.get('n')}: {h.get('label')} ({h.get('model')}) ---")
+        print(h.get("text") if h.get("ok") else f"ОШИБКА: {h.get('error')}")
+    print()
+    print(f"Стоп: {state.get('stop_reason', '')}")
+
+
+def cmd_dialog(args, ui):
+    order = None
+    if args.order:
+        order = [x.strip() for x in args.order.split(",") if x.strip()]
+    code, result = ui.start_dialog(args.question, args.max_turns, order)
+    if code not in (200, 202):
+        print(result.get("message") or f"HTTP {code}")
+        return 1
+    print(result.get("message") or f"HTTP {code}")
+    deadline = time.time() + max(1, int(args.timeout))
+    while True:
+        state = ui.dialog_state()
+        if not state["running"]:
+            break
+        if time.time() > deadline:
+            ui.stop_dialog()
+            print(f"Превышен лимит ожидания {args.timeout} с — диалог остановлен.")
+            break
+        time.sleep(0.5)
+    state = ui.dialog_state()
+    if args.json:
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+    else:
+        _print_dialog(state)
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="CLI раундов Google <-> OpenCode (через ui.py)")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -227,6 +267,19 @@ def build_parser():
     chat.add_argument("--text-file", dest="text_file", default=None, help="текст анализа модели")
     chat.add_argument("--json", action="store_true")
     chat.set_defaults(func=cmd_chat)
+
+    dialog = sub.add_parser(
+        "dialog", help="диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов"
+    )
+    dialog.add_argument("--question", required=True, help="тема совещания")
+    dialog.add_argument("--max-turns", dest="max_turns", type=int, default=None,
+                        help="лимит ходов (по умолчанию 9)")
+    dialog.add_argument("--order", default=None,
+                        help="через запятую: google,deepseek,mimo (по умолчанию так)")
+    dialog.add_argument("--timeout", type=int, default=1800,
+                        help="сколько ждать завершения, с")
+    dialog.add_argument("--json", action="store_true")
+    dialog.set_defaults(func=cmd_dialog)
     return parser
 
 
