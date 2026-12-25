@@ -211,7 +211,12 @@ def _print_dialog(state: dict):
     for h in state.get("history") or []:
         print()
         print(f"--- Ход {h.get('n')}: {h.get('label')} ({h.get('model')}) ---")
-        print(h.get("text") if h.get("ok") else f"ОШИБКА: {h.get('error')}")
+        if h.get("ok"):
+            print(h.get("text"))
+        elif h.get("skipped"):
+            print(f"ПРОПУЩЕНО: {h.get('error')}")
+        else:
+            print(f"ОШИБКА: {h.get('error')}")
     print()
     print(f"Стоп: {state.get('stop_reason', '')}")
 

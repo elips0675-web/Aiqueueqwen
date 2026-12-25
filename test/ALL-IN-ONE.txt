@@ -19,25 +19,30 @@
 
 # D:\ai-queue — контекст снимка для внешнего AI-анализа
 
-Срез: 25.12.2026. Репозиторий: https://github.com/elips0675-web/Aiqueue
+Срез: 26.12.2026. Репозиторий: https://github.com/elips0675-web/Aiqueueqwen
 (ветка `master`).
 
-Обновлено 25.12.2026 после внешнего аудита (оценка 8/10): закрыты пункты
-P3.001–P3.009 — атомарные записи файлов в ui.py, retry state.tsv с обеих
-сторон, убийство дерева процессов при таймауте run_feed, вход всегда через
---file, анализы моделей по раундам, Host-проверка и 500 JSON, точный подбор
-лога, откат копии inbox при 409 в save_archive, test-ui.py и check.cmd в
-репозитории. Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже
-относится к D:\ai-queue на момент среза — в эту копию runtime не входит.
-Открытые пункты: P3.010–P3.013 (пагинация /api/archive, ротация state.tsv,
-синхронизация архива из консоли, очередь фоновых задач).
+Обновлено 26.12.2026: к аудиту 25.12.2026 (оценка 8/10, закрыты P3.001–P3.010)
+добавлены AQ-004–AQ-007 и бэклог P4.001–P4.034; 26.12.2026 закрыты P4.023,
+P4.024 и P4.030. Главное новое — диалог «Режим ИИ Google ↔ deepseek ↔ mimo»:
+оркестратор в `ui.py` (`DIALOG` под `DIALOG_LOCK`) гонит участников по кругу,
+история живёт **только в памяти процесса**, ни одного txt-файла в корне; ход —
+`opencode run --agent <agent> --model <model> --file <tmp> "<инструкция>"`,
+промт пишется во временный `.prompt` в `%TEMP%` и удаляется в `finally`.
+Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
+D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
+Открытые пункты: P3.011–P3.013 (автотест ротации `state.tsv`, синхронизация
+архива из консоли, очередь фоновых задач) и P4.001–P4.034 без P4.023/P4.024/
+P4.030 — всего `открыто / закрыто: 34 / 34`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
 `failed/`, `prompts/`, `quarantine/` пусты; `state.tsv` — 1 строка данных.
-`feed.lock` — пустой файл (остаётся после запуска `feed.ps1`). В
-`Что доделать.txt` открытых пунктов нет (`открыто / закрыто: 0 / 21`), в
-`Что сделано.txt` — 21 запись (AQ-001–AQ-003, P1.001–P1.014, P2.001–P2.004).
+`feed.lock` — пустой файл (остаётся после запуска `feed.ps1`). На момент
+среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
+(`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
+соответственно 34 / 34 и 38 записей (AQ-001–AQ-007, P1.001–P1.014,
+P2.001–P2.004, P3.001–P3.010, P4.023/P4.024/P4.030).
 
 ## 1. Назначение
 
@@ -294,6 +299,27 @@ Windows (CON, NUL, COM1… — добавляется `_`).
 - `POST /api/run` — фоновая задача полного `feed.ps1` (обрабатывает всю
   очередь `inbox\`), затем `sync_archive_from_queue()`; ответ 202 `{job_id,
   message}` или 409 «feed.ps1 уже запущен.».
+- Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» (оркестратор в памяти, без
+  txt-файлов): `GET /api/dialog` — `{running, question, order, labels, models,
+  max_turns, turn, history, stop_reason, started_at, finished_at}`, в
+  `history[]` запись `{n, who, label, agent, model, ok, skipped, text, error}`;
+  `POST /api/dialog/start` (`question` 1…20 000 симв., `maxTurns` 1…100,
+  `order?` из `google|deepseek|mimo`) — 202, уже идёт — 409, неверные данные —
+  400; `POST /api/dialog/stop` — 202 (остановка после текущего хода), не
+  запущен — 409. Петля `dialog_worker()` берёт участника по кругу, ход
+  `dialog_turn()` пишет промт во временный `.prompt` в `%TEMP%`
+  (префикс `ai-queue-dialog-`, удаляется в `finally`) и зовёт
+  `opencode run --agent google-ai|queue-readonly --model <id> --file <tmp>
+  "Выполни инструкцию из прикреплённого файла."`; стоп — по
+  `===STATUS=== ПРИНЯТЬ`/`ACCEPT` от deepseek/mimo, по лимиту ходов, по
+  кнопке «Стоп» или по сбою хода deepseek/mimo (таймаут 420 с,
+  `taskkill /T /F`); сбой хода `google` помечается `skipped: true` и
+  совещание продолжается (P4.024). Роли — `DIALOG_ROLES` (P4.023): google —
+  канал документации и фактов, deepseek — исполнитель, mimo — ревьюер без
+  права правки файлов. Диалог не берёт `feed.lock` и не трогает `inbox\`,
+  `state.tsv`, `Промты гугл\<N>\` (P4.019 открыт); CLI —
+  `round.py dialog --question … [--max-turns N] [--order …] [--timeout] [--json]`.
+  Состояние диалога не видно на экране `/queue` и в `/api/job` (P4.032).
 - `do_GET`/`do_POST`: переданный `Host` должен быть `127.0.0.1:8765` или
   `localhost:8765` (иначе 403 — защита от DNS-rebinding; без `Host` запрос
   допускается). Необработанная ошибка обработчика возвращается как 500 JSON,
@@ -482,9 +508,12 @@ API-ключей через глобальный браузерный MCP `brows
   снимок включает оба файла (доказательство: `test-feed.ps1` — exit 0;
   `python -B test-ui.py` — «OK: test-ui.py прошёл все проверки (76)»;
   `check.cmd` — exit 0; `py_compile ui.py round.py test-ui.py` — exit 0).
-- Открытые пункты `Что доделать.txt`: P3.010 (пагинация `/api/archive`),
-  P3.011 (ротация `state.tsv`), P3.012 (синхронизация архива из консоли),
-  P3.013 (очередь фоновых задач вместо 409).
+- Открытые пункты `Что доделать.txt` на срез 25.12.2026: P3.010 (пагинация
+  `/api/archive`), P3.011 (ротация `state.tsv`), P3.012 (синхронизация
+  архива из консоли), P3.013 (очередь фоновых задач вместо 409). На срез
+  26.12.2026: P3.010 закрыт (P3.011–P3.013 открыты, P3.011 сузлен до
+  автотеста — сама ротация написана) и открыт бэклог P4.001–P4.034 без
+  P4.023/P4.024/P4.030 — итого `открыто / закрыто: 34 / 34`.
 
 Проверено: `test-feed.ps1` — exit 0 («OK: test-feed.ps1 прошёл все
 проверки.»); `test-ui.py` — exit 0 (76 проверок, включая таймаут с убийством
@@ -499,6 +528,19 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 `D:\ai-queue` (после очистки), живой LLM-прогон после перехода на всегда
 `--file` (P3.004 проверялся подменным CLI; поведение `--file` подтверждено
 ранее живыми P1.002/P1.003).
+
+Проверено 26.12.2026 (журнал AQ-007, P4.030, P4.024, P4.023): `test-ui.py` —
+exit 0, **124 проверки**, включая пять сценариев диалога (валидация входа,
+409 на повторный старт, «Стоп» после текущего хода, полный цикл 4 хода
+`google,deepseek,mimo,google` с агентами и моделями, сверка файлов корня до
+и после — ни одного нового файла, `===STATUS=== ACCEPT` на 2-м ходе, сбой и
+пропуск google-хода, сценарий 20б: `%PATH%` и кавычки дошли до промта через
+`--file` без искажений, роли deepseek/mimo разные, новых
+`ai-queue-dialog-*.prompt` в `%TEMP%` не осталось); `node --check` JS — exit 0;
+`check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
+Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
+проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
+CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
 
 ## 8. Замеченные особенности и вопросы для аудита
 
@@ -544,8 +586,10 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
   `state.tsv`/`verdicts\`, но не в архив.
 - `agent-prompt.txt` описывает разбор «одного входящего .txt», тогда как
   `feed.ps1` за прогон обрабатывает все файлы `inbox\` (или один с `-OnlyFile`).
-- `state.tsv` не чистится автоматически и растёт со временем; `-SyncOnly` не
-  удаляет устаревшие строки.
+- `state.tsv` растёт со временем; `-SyncOnly` не удаляет устаревшие строки.
+  Ротация в `feed.ps1` уже есть (`-StateMaxRows = 500`, старые строки уходят
+  в `state-archive.tsv`, дедуп смотрит и в архив), но автотеста на неё нет —
+  это сузленный P3.011.
 - Вход всегда передаётся через `--file` (P3.004); поведение «файл как
   вложение + промт как текст сообщения» подтверждено живыми прогонами
   P1.002/P1.003, но при обновлении OpenCode CLI ветку стоит перепроверить.
@@ -571,6 +615,12 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 5. Пробелы в тестах: `test-ui.py` и `check.cmd` в репозитории закрывают
    HTTP-проверки и единую команду со снимком `--check`; остаются CI и
    отдельный CLI-тест `round.py`.
+6. Новый оркестратор диалога (`ui.py`, `/api/dialog*`, `round.py dialog`):
+   изоляция состояния под `DIALOG_LOCK` (лок нерекурсивный — уже была
+   взаимоблокировка в `stop_dialog`), жизненный цикл временных
+   `.prompt`-файлов в `%TEMP%`, поведение при сбое/таймауте google-хода,
+   отсутствие лога ходов (P4.029), отдача всей истории на каждый опрос
+   (P4.031) и незаметность диалога для `/queue` (P4.032).
 
 ==============================================================================
 02-structure.txt
@@ -585,18 +635,18 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 20982 | 244 | нет | `e0f678fec9836c18cb7614b1cd3a9a4b1d17852a39c64e71cadcf0581ef8e4b4` |
+| `README.md` | 22026 | 252 | нет | `821e5ad46e250e8e4f727a25100ec4ac13f1fce2abe3dcf6a51501a18f38ff46` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
 | `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
 | `test-feed.ps1` | 16345 | 276 | да | `a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290` |
-| `test-ui.py` | 30807 | 526 | нет | `92b9e4c5765eff17d16133c58b07066bfd6a908eca82f89384798259fee3b269` |
+| `test-ui.py` | 33912 | 570 | нет | `db148dc608f563195fa6b2b84a050b24fa44afbd66e7c8826909cdde5c260048` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 97840 | 2415 | нет | `c2772a23f4ecef4fa170438383268608116427ddad659893712a9dd57f4211af` |
-| `round.py` | 11919 | 309 | нет | `9296a7087c0adfb0a89a83811d511cae67ef811f59a595cde4cd74b4e710979e` |
-| `Что доделать.txt` | 17587 | 57 | нет | `69cfc9f6196439d06b1e46281d6137a5cfbd1c9275beb1998758eac7bc2d3b8d` |
-| `Что сделано.txt` | 35040 | 40 | нет | `f7d469817cb011b5fcff99a9c5c3dee05cb648dc847c0d9ede5d9807649ca073` |
+| `ui.py` | 101401 | 2470 | нет | `abaa682ef595e0331d58954b1ae4cd92ac08ec9ff609c64477b0acc8ba25956b` |
+| `round.py` | 12050 | 314 | нет | `29b9d63a01e2ac9e8b174d4abfe93f44d56131c8d6672a17a4cb6f4f300b5f02` |
+| `Что доделать.txt` | 15992 | 54 | нет | `e3d237cc7ff852c77f45799ef4d9ca8825d322a5a89f3591d215ba2f95f9dc62` |
+| `Что сделано.txt` | 37889 | 43 | нет | `fd4fe2c21bd838daf870eccd170d8d1baba36553cf76b853b2a435cf348858cc` |
 
 ## Служебные файлы
 
@@ -1440,6 +1490,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import webbrowser
@@ -1731,7 +1782,7 @@ function dialogRender(s){
   (s.history || []).forEach(h => {
     lines.push('');
     lines.push('--- Ход ' + h.n + ': ' + h.label + ' (' + h.model + ') ---');
-    lines.push(h.ok ? h.text : 'ОШИБКА: ' + h.error);
+    lines.push(h.ok ? h.text : (h.skipped ? 'ПРОПУЩЕНО: ' + h.error : 'ОШИБКА: ' + h.error));
   });
   el.textContent = lines.join('\\n');
 }
@@ -2742,9 +2793,13 @@ def start_next_round(project, date_key, from_round, text, run=False):
 #
 # Оркестратор держит историю разговора в памяти процесса ui.py: ни одного
 # файла раунда, ни inbox\, ни state.tsv. Каждый ход — промежуточный вызов
-# `opencode run --agent <agent> --model <model> "<промт со всей историей>"`.
+# `opencode run --agent <agent> --model <model> --file <tmp> "<инструкция>"`:
+# промт пишется во временный .prompt-файл в %TEMP% и удаляется в finally,
+# поэтому спецсимволы (%VAR%, кавычки) и лимит длины командной строки Windows
+# не действуют на текст участников (P4.030).
 # Порядок по умолчанию google -> deepseek -> mimo -> ...; стоп по строке
 # ===STATUS=== ПРИНЯТЬ от модели, по лимиту ходов или по ручной остановке.
+# Сбой хода google пропускается (P4.024), роли участников различаются (P4.023).
 
 DIALOG_LOCK = threading.Lock()
 DIALOG_ORDER = ("google", "deepseek", "mimo")
@@ -2758,6 +2813,29 @@ DIALOG_LABELS = {"google": "Режим ИИ Google", "deepseek": "deepseek flash
 DIALOG_DEFAULT_TURNS = 9
 DIALOG_TURN_TIMEOUT = 420
 DIALOG_MAX_QUESTION = 20000
+
+# Роли участников (P4.023): не одинаковый промт, а функции в совещании.
+DIALOG_ROLES = {
+    "google": (
+        "Ты — канал документации и фактов (Режим ИИ Google). "
+        "Дай проверяемые факты, первоисточники и рабочие инструменты по теме. Одно сообщение."
+    ),
+    "deepseek": (
+        "Ты — исполнитель (deepseek flash). Предложи конкретное техническое решение, "
+        "команды или структуру правки с опорой на факты выше. "
+        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если план готов и согласован, "
+        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+    ),
+    "mimo": (
+        "Ты — ревьюер без права правки файлов (MiMo). Проверь предложение исполнителя "
+        "на слабые места, риски, лишнюю сложность и пробелы; верни короткий список замечаний. "
+        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если замечаний больше нет, "
+        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+    ),
+}
+# Единственная строка, которая уходит в командную строку вместо промта (P4.030).
+DIALOG_FILE_INSTRUCTION = "Выполни инструкцию из прикреплённого файла."
+DIALOG_TMP_PREFIX = "ai-queue-dialog-"
 
 DIALOG = {
     "running": False,
@@ -2799,13 +2877,14 @@ def dialog_prompt(who: str, question: str, history) -> str:
     ]
     for h in history:
         lines.append(f"--- Ход {h.get('n')}: {h.get('label') or h.get('who')} ---")
-        lines.append(str(h.get("text") or ""))
+        if h.get("ok"):
+            lines.append(str(h.get("text") or ""))
+        else:
+            lines.append(f"[пропущен из-за ошибки: {h.get('error') or 'неизвестно'}]")
         lines.append("")
-    if who == "google":
-        lines.append(
-            "Ты — Режим ИИ Google. Скажи, что известно по теме: факты, источники, "
-            "рабочие инструменты. Одно сообщение."
-        )
+    role = DIALOG_ROLES.get(who)
+    if role:
+        lines.append(role)
     else:
         label = DIALOG_LABELS.get(who, who)
         lines.append(
@@ -2830,37 +2909,57 @@ def dialog_status_accepts(text) -> bool:
 
 
 def dialog_turn(who: str, question: str, history, timeout=None):
-    """Один ход: вернёт (ok, text, error). Ничего на диск не пишет."""
+    """Один ход: вернёт (ok, text, error). Промт уходит через --file из %TEMP%."""
     exe = resolve_opencode()
     if not exe:
         return False, "", "opencode не найден: ни в PATH, ни в LOCALAPPDATA"
     limit = int(timeout or DIALOG_TURN_TIMEOUT)
     prompt = dialog_prompt(who, question, history)
-    cmd = [exe, "run", "--agent", DIALOG_AGENTS[who], "--model", DIALOG_MODELS[who], prompt]
+    tmp_path = ""
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", cwd=str(ROOT),
-        )
-    except OSError as exc:
-        return False, "", f"не удалось запустить opencode: {exc}"
-    try:
-        out, err = proc.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        # Как в run_feed: одного powershell/pid недостаточно, opencode живёт дальше.
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        # Дескриптор закрывается до старта дочернего процесса: на Windows
+        # открытый файл мешает чтению.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", suffix=".prompt",
+            prefix=DIALOG_TMP_PREFIX, delete=False,
+        ) as tf:
+            tf.write(prompt)
+            tmp_path = tf.name
+        cmd = [
+            exe, "run", "--agent", DIALOG_AGENTS[who], "--model", DIALOG_MODELS[who],
+            "--file", tmp_path, DIALOG_FILE_INSTRUCTION,
+        ]
         try:
-            proc.communicate(timeout=10)
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", cwd=str(ROOT),
+            )
+        except OSError as exc:
+            return False, "", f"не удалось запустить opencode: {exc}"
+        try:
+            out, err = proc.communicate(timeout=limit)
         except subprocess.TimeoutExpired:
-            proc.kill()
-        return False, "", f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
-    out = (out or "").strip()
-    err = (err or "").strip()
-    if proc.returncode != 0:
-        return False, out, err or f"opencode exit={proc.returncode}"
-    if not out:
-        return False, "", err or "пустой ответ opencode"
-    return True, out, ""
+            # Как в run_feed: одного powershell/pid недостаточно, opencode живёт дальше.
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return False, "", f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
+        out = (out or "").strip()
+        err = (err or "").strip()
+        if proc.returncode != 0:
+            return False, out, err or f"opencode exit={proc.returncode}"
+        if not out:
+            return False, "", err or "пустой ответ opencode"
+        return True, out, ""
+    finally:
+        # Временный файл живёт ровно один ход и не попадает в корень очереди.
+        if tmp_path:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def dialog_state():
@@ -2906,6 +3005,7 @@ def dialog_worker():
                 "agent": DIALOG_AGENTS.get(who, ""),
                 "model": DIALOG_MODELS.get(who, ""),
                 "ok": ok,
+                "skipped": bool(not ok and who == "google"),
                 "text": text,
                 "error": err,
             }
@@ -2913,6 +3013,11 @@ def dialog_worker():
                 DIALOG["history"].append(entry)
                 DIALOG["turn"] = idx + 1
             if not ok:
+                # Сбой google-ai (капча, вёрстка, таймаут) не роняет совещание:
+                # фиксируем пропуск и передаём ход deepseek / mimo (P4.024).
+                if who == "google" and any(x != "google" for x in order):
+                    history.append(entry)
+                    continue
                 stop_reason = f"ход {idx + 1} ({entry['label']}) не выполнен: {err}"
                 break
             history.append(entry)
@@ -4086,7 +4191,12 @@ def _print_dialog(state: dict):
     for h in state.get("history") or []:
         print()
         print(f"--- Ход {h.get('n')}: {h.get('label')} ({h.get('model')}) ---")
-        print(h.get("text") if h.get("ok") else f"ОШИБКА: {h.get('error')}")
+        if h.get("ok"):
+            print(h.get("text"))
+        elif h.get("skipped"):
+            print(f"ПРОПУЩЕНО: {h.get('error')}")
+        else:
+            print(f"ОШИБКА: {h.get('error')}")
     print()
     print(f"Стоп: {state.get('stop_reason', '')}")
 
@@ -4225,6 +4335,16 @@ if "%FAKE_OPENCODE_MODE%"=="dialog" (
 if "%FAKE_OPENCODE_MODE%"=="dialog-accept" (
   echo %~3 %~5 >> "%FAKE_DIALOG_LOG%"
   echo ===STATUS=== ACCEPT
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="dialog-google-fail" (
+  type "%~7" >> "%FAKE_DIALOG_LOG%"
+  if "%~3"=="google-ai" (
+    echo captcha detected 1>&2
+    exit /b 1
+  )
+  echo turn %~3 said: keep going
+  echo ===STATUS=== CONTINUE
   exit /b 0
 )
 if "%FAKE_OPENCODE_MODE%"=="prompt" (
@@ -4669,14 +4789,48 @@ def main():
         ok(d["turn"] < 9, f"лимит не должен быть исчерпан: {d['turn']}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
-        # 20. Сбой хода (exit=1) останавливает петлю с понятной причиной
+        # 20. Сбой хода (exit=1): google пропускается, останавливается deepseek (P4.024)
         os.environ["FAKE_OPENCODE_MODE"] = "fail"
         st, data = req("POST", "/api/dialog/start", {"question": "сбой", "maxTurns": 9})
         ok(st == 202, f"старт сбоя: {st} {data}")
         d = wait_dialog()
-        ok(len(d["history"]) == 1 and not d["history"][0]["ok"],
-           f"сбойный ход: {d['history']}")
+        ok(len(d["history"]) == 2, f"ожидалось 2 хода (пропущенный google + deepseek): {len(d['history'])}")
+        ok(d["history"][0]["ok"] is False and d["history"][0]["skipped"] is True,
+           f"сбойный google должен быть пропущен: {d['history'][0]}")
+        ok(d["history"][1]["ok"] is False and d["history"][1]["skipped"] is False,
+           f"сбой deepseek останавливает петлю: {d['history'][1]}")
         ok("не выполнен" in d["stop_reason"], f"причина остановки: {d['stop_reason']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 20б. P4.030 + P4.023 + P4.024: --file сохраняет %PATH%/кавычки,
+        # роли разные, падение google-ai не останавливает совещание
+        dialog_log.unlink(missing_ok=True)
+        before_prompt = {p for p in Path(tempfile.gettempdir()).glob("ai-queue-dialog-*.prompt")}
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-google-fail"
+        st, data = req("POST", "/api/dialog/start",
+                       {"question": 'вариант %PATH% и "кавычки" не ломаются', "maxTurns": 3})
+        ok(st == 202, f"старт google-fail: {st} {data}")
+        d = wait_dialog()
+        ok(d["turn"] == 3 and len(d["history"]) == 3, f"ожидалось 3 хода: {d}")
+        ok(not d["history"][0]["ok"] and d["history"][0]["skipped"] is True,
+           f"ход google должен быть помечен skipped: {d['history'][0]}")
+        ok(d["history"][1]["ok"] and d["history"][2]["ok"],
+           f"после пропуска google ходы deepseek/mimo должны пройти: {d['history']}")
+        ok("лимит ходов" in d["stop_reason"],
+           f"после пропуска петля должна дойти до лимита: {d['stop_reason']}")
+        captured = dialog_log.read_text(encoding="utf-8", errors="replace")
+        ok('вариант %PATH% и "кавычки" не ломаются' in captured,
+           "в --file промте исказились %PATH% или кавычки")
+        ok("Ты — исполнитель (deepseek flash)." in captured
+           and "Ты — ревьюер без права правки файлов (MiMo)." in captured,
+           "в промтах отсутствуют разделённые роли участников")
+        ok("Канал документации" in captured or "канал документации и фактов" in captured,
+           "в промте google отсутствует роль канала документации")
+        # Временный .prompt не остаётся в %TEMP% и не попадает в корень очереди
+        tmp_dir = Path(tempfile.gettempdir())
+        after_prompt = {p for p in tmp_dir.glob("ai-queue-dialog-*.prompt")}
+        ok(after_prompt <= before_prompt,
+           f"остались временные промты: {sorted(after_prompt - before_prompt)}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
         # 21. Временные файлы не остались
@@ -5021,7 +5175,7 @@ output, project, dateKey, round, base, file, result}`. Все `POST` требу�
   `done\`, `inbox\`, `failed\`.
 - `GET /api/dialog` — состояние диалога `{running, question, order, labels,
   models, max_turns, turn, history, stop_reason, started_at, finished_at}`,
-  `history[]` — `{n, who, label, agent, model, ok, text, error}`.
+  `history[]` — `{n, who, label, agent, model, ok, skipped, text, error}`.
   `POST /api/dialog/start` (`question`, `maxTurns?` 1…100, `order?` массив из
   `google|deepseek|mimo`) — запустить: 202, уже идёт — 409, неверные данные —
   400. `POST /api/dialog/stop` — остановить после текущего хода: 202, не
@@ -5051,23 +5205,31 @@ Google» через глобальный браузерный MCP `browse` в р
 URL содержит `udm=50`). Запись, shell, webfetch и выход за каталог агенту
 запрещены; `queue-readonly` не изменён.
 
-Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без единого txt-файла**:
-`ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`) и на каждый ход
-делает отдельный вызов `opencode run --agent <agent> --model <model> "<промт со
-всей историей>"`. Порядок по умолчанию `google → deepseek → mimo → …`
-(передаётся в `order`/`--order`), модели: `google-ai` и `queue-readonly` на
-`opencode/deepseek-v4.1-flash-free`, `queue-readonly` на
-`opencode/mimo-v2.6-flash-free`. Ни `inbox\`, ни `state.tsv`, ни
-`Промты гугл\<N>\` диалог не трогает — это проверяет `test-ui.py`. Ход
-deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯТЬ` (согласие) или
-`===STATUS=== ПРОДОЛЖИТЬ`; стоп — по согласию, по лимиту ходов (по умолчанию 9,
-`maxTurns` 1…100), по кнопке «Стоп» или по сбою хода (таймаут хода 420 с,
-`taskkill /T /F` как в `run_feed`). История живёт только в памяти процесса и
-пропадает при перезапуске `ui.py`; сам диалог не берёт `feed.lock`, поэтому
-одновременный прогон `feed.ps1` возможен (P4.019). Запуск из консоли:
+Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
+очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на
+каждый ход пишет промт во временный `.prompt`-файл в системном `%TEMP>`
+(префикс `ai-queue-dialog-`, удаляется в `finally` сразу после хода — ни
+`%VAR%`, ни кавычки, ни лимит длины командной строки Windows не действуют на
+текст участников) и вызывает `opencode run --agent <agent> --model <model>
+--file <tmp_path> "Выполни инструкцию из прикреплённого файла."`. Роли заданы
+в `DIALOG_ROLES`: канал документации и фактов (`google`), исполнитель
+(`deepseek`), ревьюер без права правки файлов (`mimo`). Порядок по умолчанию
+`google → deepseek → mimo → …` (передаётся в `order`/`--order`), модели:
+`google-ai` и `queue-readonly` на `opencode/deepseek-v4.1-flash-free`,
+`queue-readonly` на `opencode/mimo-v2.6-flash-free`. Ни `inbox\`, ни
+`state.tsv`, ни `Промты гугл\<N>\` диалог не трогает — это проверяет
+`test-ui.py`. Ход deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯТЬ`
+(согласие) или `===STATUS=== ПРОДОЛЖИТЬ`; при сбое хода `google` (капча,
+вёрстка, таймаут) запись помечается `skipped: true`, пропуск попадает в
+историю как `[пропущен из-за ошибки: …]`, и совещание продолжается между
+остальными участниками. Стоп — по согласию, по лимиту ходов (по умолчанию 9,
+`maxTurns` 1…100), по кнопке «Стоп» или по сбою хода deepseek/mimo (таймаут
+хода 420 с, `taskkill /T /F` как в `run_feed`). История живёт только в памяти
+процесса и пропадает при перезапуске `ui.py`; сам диалог не берёт `feed.lock`,
+поэтому одновременный прогон `feed.ps1` возможен (P4.019). Запуск из консоли:
 `python round.py --root <корень> dialog --question "…" [--max-turns N]
 [--order google,deepseek,mimo] [--timeout 1800] [--json]` — ждёт завершения и
-печатает транскрипт.
+печатает транскрипт (пропуски — строкой `ПРОПУЩЕНО:`).
 
 ## Ведение документации
 
@@ -5102,11 +5264,11 @@ deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯ
 # Что доделать — очередь D:\ai-queue
 
 Срез: 26.12.2026.
-Открыто / закрыто: 37 / 31. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 34 / 34. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
 Остаток по внешнему аудиту снимка 25.12.2026 (оценка 8/10): P3.001–P3.010 закрыты, ниже — открытые дизайн-пункты.
 
-- [ ] P3.011 — state.tsv: политика очистки/ротации старых строк (файл растёт без ограничения, -SyncOnly не удаляет устаревшее) | доказательство: будущий автотест
+- [ ] P3.011 — state.tsv: автотест ротации — сама ротация в `feed.ps1` уже написана (`-StateMaxRows = 500`, строки уходят в `state-archive.tsv`, дедуп по `$archiveRows`), но в `test-feed.ps1` проверки нет | доказательство: сценарий test-feed.ps1 с малым `-StateMaxRows`
 - [ ] P3.012 — синхронизация архива при запуске feed.ps1 из консоли (сейчас sync_archive_from_queue вызывается только из ui.py; вариант: CLI-команда sync или вызов из round.py) | доказательство: будущий автотест
 - [ ] P3.013 — очередь фоновых задач вместо 409 при занятой задаче (опционально; сейчас второй запуск отклоняется) | доказательство: будущий test-ui.py-сценарий
 
@@ -5141,8 +5303,6 @@ deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯ
 
 Остаток по ответу Google на раунд 4 (`E:\Анализ Aiqueue\251226\Промты гугл\4.txt`: «перебор участников, хрупкие мосты, потеря контекста, приватность»), срез 26.12.2026.
 
-- [ ] P4.023 — диалог: разные роли участников вместо одинакового промта — исполнитель (deepseek), ревьюер без права правок (mimo), канал документации (google); Google советует 2–3 роли, а не 5 моделей | доказательство: `dialog_prompt` + сценарий test-ui.py
-- [ ] P4.024 — диалог: деградация при сбое google-ai (капча, истёкший токен, сменилась вёрстка) — пропустить ход Google с пометкой и продолжить deepseek ↔ mimo, а не останавливать всю петлю | доказательство: сценарий test-ui.py с падением google-хода
 - [ ] P4.025 — диалог: участник видит только пересказ истории (`history`), а не дерево проекта, git diff и вывод тестов — Google прямо называет это потерей контекста; дать ходу доступ к файлам/диффу (`--file`, `cwd`) или задокументировать | доказательство: сценарий test-ui.py / README
 - [ ] P4.026 — диалог: каждый ход шлёт всю историю заново — расход токенов растёт квадратично; лимит или суммаризация старых ходов | доказательство: сценарий test-ui.py
 - [ ] P4.027 — приватность: неофициальные веб-прокси (qwen-web-proxy, web-to-api) могут нарушать правила сервисов, а отправка кода в несколько облаков расширяет утечку — описать в README/модели угроз (`.env` уже закрыт в `opencode.jsonc`) | доказательство: README.md + `python -B tools\build-test-snapshot.py --check`
@@ -5151,7 +5311,6 @@ deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯ
 Остаток по проверке реализации AQ-007 (аудит кода диалога, 26.12.2026).
 
 - [ ] P4.029 — ui.py диалог: лог ходов — сейчас не пишется ничего (нет ни `logs\`, ни записи вызова): при сбое или таймауте в `history` остаётся только stdout и текст ошибки, промт, полный вывод и `exit code` не сохранить; по образцу `feed.ps1` писать `agent`, `model`, длительность, `exit_code`, `--- prompt ---`, `--- output ---` | доказательство: сценарий test-ui.py (файл лога после хода) + `check.cmd`
-- [ ] P4.030 — ui.py диалог: спецсимволы в командной строке — весь вопрос и все ответы уходят аргументом `opencode run`, а не через `--file` (в `feed.ps1` в командную строку идёт только фиксированный промт): если `resolve_opencode()` вернёт `opencode.cmd`/`.bat` (npm-шим), `%VAR%` в тексте подставляется значением переменной (проверено прогоном: `вариант %PATH% не подходит` → путь из окружения), а кавычки моделируются в `\"`; на этой машине резолвится `opencode-cli.exe`, поэтому не проявляется | доказательство: прогон с подменным `opencode.cmd`, вывод `%6`
 - [ ] P4.031 — ui.py диалог: `GET /api/dialog` отдаёт `history` целиком при каждом опросе (UI спрашивает раз в 1.5 с), `list(DIALOG["history"])` копируется под локом, а `<pre>` перерисовывается целиком — на длинном диалоге растёт трафик и ходы ждут лок; нужны `since`/пагинация и инкрементальный рендер | доказательство: сценарий test-ui.py с `since` + размер ответа
 - [ ] P4.032 — ui.py диалог: состояние не видно на экране очереди — `/queue` и `GET /api/job` про диалог не знают, поэтому параллельный запуск `feed.ps1` (P4.019) остаётся незаметным; добавить индикацию или взаимную блокировку | доказательство: сценарий test-ui.py (диалог + `/api/job`)
 - [ ] P4.033 — ui.py диалог: повторный «Старт» молча обнуляет `history` — пока нет экспорта (P4.022) транскрипт теряется безвозвратно; подтверждение в UI либо автосохранение перед сбросом | доказательство: сценарий test-ui.py + кнопка
@@ -5164,7 +5323,10 @@ deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯ
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
 
-26.12.2026 — AQ-007 — диалог «Режим ИИ Google ↔ deepseek ↔ mimo» в памяти `ui.py`, без txt-файлов: `DIALOG`/`DIALOG_LOCK`, `start_dialog`/`stop_dialog`/`dialog_state`/`dialog_worker`, `dialog_turn` (отдельный `opencode run --agent <agent> --model <model> "<промт со всей историей>"`, при таймауте хода 420 с — `taskkill /T /F`), порядок `google → deepseek → mimo`, модели `google-ai`/`queue-readonly` на `opencode/deepseek-v4.1-flash-free` и `queue-readonly` на `opencode/mimo-v2.6-flash-free`; стоп по `===STATUS=== ПРИНЯТЬ` (или `ACCEPT`), по лимиту `maxTurns` (1…100, по умолчанию 9), по «Стоп» или по сбою хода; API `GET /api/dialog`, `POST /api/dialog/start` (202/409/400), `POST /api/dialog/stop` (202/409); UI — секция «Диалог Google ↔ deepseek ↔ mimo (без txt-файлов)» с темой, лимитом, «Старт диалога»/«Стоп»/«Обновить» и транскриптом; CLI `round.py dialog --question … [--max-turns] [--order] [--timeout] [--json]`; в бэклоге — P4.017–P4.022 по новой схеме и P4.023–P4.028 по ответу Google на раунд 4 (доказательство: `python -B test-ui.py` — 113 проверок, exit 0, сценарии 16–20: 400 на пустой вопрос/неизвестного участника/`maxTurns=0`, 409 на повторный старт, «Стоп» останавливает после текущего хода, полный цикл 4 хода `google,deepseek,mimo,google` с агентами `google-ai,queue-readonly,…` и моделями deepseek/mimo, файлы корня до и после совпадают (ни `inbox\`, ни `state.tsv`, ни `Промты гугл\`), `===STATUS=== ACCEPT` останавливает на 2-м ходе, `exit=1` даёт «ход не выполнен»; `node --check` обоих экранов — exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.030 — `ui.py` `dialog_turn`: промт хода пишется во временный файл `.prompt` в системном `%TEMP%` (префикс `ai-queue-dialog-`, дескриптор закрывается до старта процесса, файл удаляется в `finally`) и передаётся через `--file <tmp_path>` с фиксированной строкой `DIALOG_FILE_INSTRUCTION` вместо аргумента командной строки — `.cmd`-шим больше не раскрывает `%VAR%` и не ломает кавычки, плюс снимается лимит длины командной строки Windows (тема до 20 000 символов + вся история), корень очереди остаётся без файлов (доказательство: `python -B test-ui.py` — 124 проверки, exit 0, сценарий 20б: строка `вариант %PATH% и "кавычки" не ломается` дошла до промта без искажений, новых `ai-queue-dialog-*.prompt` в `%TEMP%` не осталось; `check.cmd` — exit 0)
+26.12.2026 — P4.024 — `ui.py` `dialog_worker`: сбой хода `google` (`google-ai`) при наличии других участников помечает запись `skipped: true`, пишет пропуск в историю (`[пропущен из-за ошибки: …]`) и передаёт ход дальше (`deepseek` / `mimo`), не обрывая всё совещание; при `order` только из google останавливается как раньше; вывод — `ПРОПУЩЕНО:` в `dialogRender` и в `_print_dialog` (`round.py`) (доказательство: `python -B test-ui.py` — 124 проверки, exit 0, сценарии 20 и 20б: глобальный `fail` даёт 2 хода с `skipped` на первом, падение google-ai даёт 3 хода и доходит до лимита; `node --check` JS — exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.023 — `ui.py` `dialog_prompt`: роли участников вынесены в `DIALOG_ROLES` — канал документации и фактов (`google`), исполнитель (`deepseek`), ревьюер без права правки файлов (`mimo`); пропущенные ходы показываются как `[пропущен из-за ошибки: …]` (доказательство: `python -B test-ui.py` — 124 проверки, exit 0, сценарий 20б: в промтах deepseek и mimo — разные роли, промт google прочитан из `.prompt`-файла; `check.cmd` — exit 0)
+26.12.2026 — AQ-007 — диалог «Режим ИИ Google ↔ deepseek ↔ mimo» в памяти `ui.py`, без txt-файлов: `DIALOG`/`DIALOG_LOCK`, `start_dialog`/`stop_dialog`/`dialog_state`/`dialog_worker`, `dialog_turn` (отдельный `opencode run --agent <agent> --model <model> "<промт со всей историей>"` — позже в тот же день транспорт заменён на `--file`, см. P4.030; при таймауте хода 420 с — `taskkill /T /F`), порядок `google → deepseek → mimo`, модели `google-ai`/`queue-readonly` на `opencode/deepseek-v4.1-flash-free` и `queue-readonly` на `opencode/mimo-v2.6-flash-free`; стоп по `===STATUS=== ПРИНЯТЬ` (или `ACCEPT`), по лимиту `maxTurns` (1…100, по умолчанию 9), по «Стоп» или по сбою хода; API `GET /api/dialog`, `POST /api/dialog/start` (202/409/400), `POST /api/dialog/stop` (202/409); UI — секция «Диалог Google ↔ deepseek ↔ mimo (без txt-файлов)» с темой, лимитом, «Старт диалога»/«Стоп»/«Обновить» и транскриптом; CLI `round.py dialog --question … [--max-turns] [--order] [--timeout] [--json]`; в бэклоге — P4.017–P4.022 по новой схеме и P4.023–P4.028 по ответу Google на раунд 4 (доказательство: `python -B test-ui.py` — 113 проверок, exit 0, сценарии 16–20: 400 на пустой вопрос/неизвестного участника/`maxTurns=0`, 409 на повторный старт, «Стоп» останавливает после текущего хода, полный цикл 4 хода `google,deepseek,mimo,google` с агентами `google-ai,queue-readonly,…` и моделями deepseek/mimo, файлы корня до и после совпадают (ни `inbox\`, ни `state.tsv`, ни `Промты гугл\`), `===STATUS=== ACCEPT` останавливает на 2-м ходе, `exit=1` даёт «ход не выполнен»; `node --check` обоих экранов — exit 0; `check.cmd` — exit 0)
 25.12.2026 — AQ-006 — внешний путь базы знаний: `opencode.jsonc`, `agent-prompt.txt` и `README.md` ссылались на `D:/info-main/00-Общее/tools/mcp-kb-server.mjs`, а на этой машине база лежит в `E:\info-main\00-Общее` (`D:\info-main` отсутствует) — MCP `mcp-kb` стартовал бы с ошибкой и агент молча ушёл бы в «поиск по базе не вызывался»; пути переведены на `E:/info-main/00-Общее/...`, в `tools/build-test-snapshot.py` исправлено упоминание генератора снимка Info (доказательство: `python` JSON-проверка `opencode.jsonc` — exit 0, `command = ["node", "E:/info-main/00-Общее/tools/mcp-kb-server.mjs"]`; `node E:\info-main\00-Общее\tools\mcp-kb-server.mjs --self-test` — `self-test: 64/64 ok`, exit 0; `python -B tools\build-test-snapshot.py` — exit 0, check.cmd — exit 0; в `Что сделано.txt` остались только исторические упоминания `D:\info-main` в записях P1.014/P2.002)
 25.12.2026 — AQ-005 — `start-ui.cmd`: скрипт был жёстко привязан к `D:\ai-queue` (`cd /d D:\ai-queue` + `python D:\ai-queue\ui.py`) и в копии проекта падал с «системе не указан путь»; теперь `setlocal` + `chcp 65001` + `cd /d "%~dp0"`, запуск `python "%~dp0ui.py"`, корень очереди выбирается в порядке `AI_QUEUE_ROOT` → `D:\ai-queue` → каталог скрипта и печатается перед запуском; файл переведён на CRLF (с LF-окончаниями cmd рвал разбор UTF-8-комментариев на куски вида «'указан' is not recognized»), README описан выбор корня (доказательство: подменный `python.cmd` — `AI_QUEUE_ROOT=E:\Aiqueue\` при отсутствии `D:\ai-queue` и `AI_QUEUE_ROOT=C:\temp\aq-custom` при заданной переменной, rc=0; реальный запуск — `GET /` 200 (24 595 байт), `GET /api/archive?light=1` 200, процесс убит; `python -B tools\build-test-snapshot.py` — exit 0, check.cmd — exit 0)
 25.12.2026 — P3.010 — `ui.py`: облегчённый и постраничный `GET /api/archive` — параметр `light=1` (строки без полных текстов: только первые строки вердиктов, `input` не читается, вместо него `inputExists`), `page`/`pageSize` (1…1000) с полями `page`/`pageSize`/`total`, новый `GET /api/archive/detail?project=&dateKey=&round=&base=` отдаёт полную строку одной записи (400 без `project`/`base`, 404 если строки нет); экран архива грузит таблицу через `light=1`, модалки, «Копировать промт для Google» и карантин подгружают тексты через detail с кешем, сбрасываемым при `loadArchive` (доказательство: test-ui.py — 84 проверки, счёт детерминирован (опросы `wait_job` больше не входят в счётчик), сценарий 9б: light-строки без `text` при живых `verdict`, `input is None` при `inputExists=true`, страница 1 из `total`, страница за границей — пустая, `pageSize=0`/`page=abc` → 400, detail раунда и плоской строки P1 — 200 с полными текстами, несуществующая — 404, без `base` — 400; `node --check` JS экрана архива — exit 0; check.cmd — exit 0)

@@ -7,18 +7,18 @@
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 20982 | 244 | нет | `e0f678fec9836c18cb7614b1cd3a9a4b1d17852a39c64e71cadcf0581ef8e4b4` |
+| `README.md` | 22026 | 252 | нет | `821e5ad46e250e8e4f727a25100ec4ac13f1fce2abe3dcf6a51501a18f38ff46` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
 | `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
 | `test-feed.ps1` | 16345 | 276 | да | `a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290` |
-| `test-ui.py` | 30807 | 526 | нет | `92b9e4c5765eff17d16133c58b07066bfd6a908eca82f89384798259fee3b269` |
+| `test-ui.py` | 33912 | 570 | нет | `db148dc608f563195fa6b2b84a050b24fa44afbd66e7c8826909cdde5c260048` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 97840 | 2415 | нет | `c2772a23f4ecef4fa170438383268608116427ddad659893712a9dd57f4211af` |
-| `round.py` | 11919 | 309 | нет | `9296a7087c0adfb0a89a83811d511cae67ef811f59a595cde4cd74b4e710979e` |
-| `Что доделать.txt` | 17587 | 57 | нет | `69cfc9f6196439d06b1e46281d6137a5cfbd1c9275beb1998758eac7bc2d3b8d` |
-| `Что сделано.txt` | 35040 | 40 | нет | `f7d469817cb011b5fcff99a9c5c3dee05cb648dc847c0d9ede5d9807649ca073` |
+| `ui.py` | 101401 | 2470 | нет | `abaa682ef595e0331d58954b1ae4cd92ac08ec9ff609c64477b0acc8ba25956b` |
+| `round.py` | 12050 | 314 | нет | `29b9d63a01e2ac9e8b174d4abfe93f44d56131c8d6672a17a4cb6f4f300b5f02` |
+| `Что доделать.txt` | 15992 | 54 | нет | `e3d237cc7ff852c77f45799ef4d9ca8825d322a5a89f3591d215ba2f95f9dc62` |
+| `Что сделано.txt` | 37889 | 43 | нет | `fd4fe2c21bd838daf870eccd170d8d1baba36553cf76b853b2a435cf348858cc` |
 
 ## Служебные файлы
 

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import webbrowser
@@ -300,7 +301,7 @@ function dialogRender(s){
   (s.history || []).forEach(h => {
     lines.push('');
     lines.push('--- Ход ' + h.n + ': ' + h.label + ' (' + h.model + ') ---');
-    lines.push(h.ok ? h.text : 'ОШИБКА: ' + h.error);
+    lines.push(h.ok ? h.text : (h.skipped ? 'ПРОПУЩЕНО: ' + h.error : 'ОШИБКА: ' + h.error));
   });
   el.textContent = lines.join('\\n');
 }
@@ -1311,9 +1312,13 @@ def start_next_round(project, date_key, from_round, text, run=False):
 #
 # Оркестратор держит историю разговора в памяти процесса ui.py: ни одного
 # файла раунда, ни inbox\, ни state.tsv. Каждый ход — промежуточный вызов
-# `opencode run --agent <agent> --model <model> "<промт со всей историей>"`.
+# `opencode run --agent <agent> --model <model> --file <tmp> "<инструкция>"`:
+# промт пишется во временный .prompt-файл в %TEMP% и удаляется в finally,
+# поэтому спецсимволы (%VAR%, кавычки) и лимит длины командной строки Windows
+# не действуют на текст участников (P4.030).
 # Порядок по умолчанию google -> deepseek -> mimo -> ...; стоп по строке
 # ===STATUS=== ПРИНЯТЬ от модели, по лимиту ходов или по ручной остановке.
+# Сбой хода google пропускается (P4.024), роли участников различаются (P4.023).
 
 DIALOG_LOCK = threading.Lock()
 DIALOG_ORDER = ("google", "deepseek", "mimo")
@@ -1327,6 +1332,29 @@ DIALOG_LABELS = {"google": "Режим ИИ Google", "deepseek": "deepseek flash
 DIALOG_DEFAULT_TURNS = 9
 DIALOG_TURN_TIMEOUT = 420
 DIALOG_MAX_QUESTION = 20000
+
+# Роли участников (P4.023): не одинаковый промт, а функции в совещании.
+DIALOG_ROLES = {
+    "google": (
+        "Ты — канал документации и фактов (Режим ИИ Google). "
+        "Дай проверяемые факты, первоисточники и рабочие инструменты по теме. Одно сообщение."
+    ),
+    "deepseek": (
+        "Ты — исполнитель (deepseek flash). Предложи конкретное техническое решение, "
+        "команды или структуру правки с опорой на факты выше. "
+        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если план готов и согласован, "
+        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+    ),
+    "mimo": (
+        "Ты — ревьюер без права правки файлов (MiMo). Проверь предложение исполнителя "
+        "на слабые места, риски, лишнюю сложность и пробелы; верни короткий список замечаний. "
+        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если замечаний больше нет, "
+        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+    ),
+}
+# Единственная строка, которая уходит в командную строку вместо промта (P4.030).
+DIALOG_FILE_INSTRUCTION = "Выполни инструкцию из прикреплённого файла."
+DIALOG_TMP_PREFIX = "ai-queue-dialog-"
 
 DIALOG = {
     "running": False,
@@ -1368,13 +1396,14 @@ def dialog_prompt(who: str, question: str, history) -> str:
     ]
     for h in history:
         lines.append(f"--- Ход {h.get('n')}: {h.get('label') or h.get('who')} ---")
-        lines.append(str(h.get("text") or ""))
+        if h.get("ok"):
+            lines.append(str(h.get("text") or ""))
+        else:
+            lines.append(f"[пропущен из-за ошибки: {h.get('error') or 'неизвестно'}]")
         lines.append("")
-    if who == "google":
-        lines.append(
-            "Ты — Режим ИИ Google. Скажи, что известно по теме: факты, источники, "
-            "рабочие инструменты. Одно сообщение."
-        )
+    role = DIALOG_ROLES.get(who)
+    if role:
+        lines.append(role)
     else:
         label = DIALOG_LABELS.get(who, who)
         lines.append(
@@ -1399,37 +1428,57 @@ def dialog_status_accepts(text) -> bool:
 
 
 def dialog_turn(who: str, question: str, history, timeout=None):
-    """Один ход: вернёт (ok, text, error). Ничего на диск не пишет."""
+    """Один ход: вернёт (ok, text, error). Промт уходит через --file из %TEMP%."""
     exe = resolve_opencode()
     if not exe:
         return False, "", "opencode не найден: ни в PATH, ни в LOCALAPPDATA"
     limit = int(timeout or DIALOG_TURN_TIMEOUT)
     prompt = dialog_prompt(who, question, history)
-    cmd = [exe, "run", "--agent", DIALOG_AGENTS[who], "--model", DIALOG_MODELS[who], prompt]
+    tmp_path = ""
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", cwd=str(ROOT),
-        )
-    except OSError as exc:
-        return False, "", f"не удалось запустить opencode: {exc}"
-    try:
-        out, err = proc.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        # Как в run_feed: одного powershell/pid недостаточно, opencode живёт дальше.
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        # Дескриптор закрывается до старта дочернего процесса: на Windows
+        # открытый файл мешает чтению.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", suffix=".prompt",
+            prefix=DIALOG_TMP_PREFIX, delete=False,
+        ) as tf:
+            tf.write(prompt)
+            tmp_path = tf.name
+        cmd = [
+            exe, "run", "--agent", DIALOG_AGENTS[who], "--model", DIALOG_MODELS[who],
+            "--file", tmp_path, DIALOG_FILE_INSTRUCTION,
+        ]
         try:
-            proc.communicate(timeout=10)
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", cwd=str(ROOT),
+            )
+        except OSError as exc:
+            return False, "", f"не удалось запустить opencode: {exc}"
+        try:
+            out, err = proc.communicate(timeout=limit)
         except subprocess.TimeoutExpired:
-            proc.kill()
-        return False, "", f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
-    out = (out or "").strip()
-    err = (err or "").strip()
-    if proc.returncode != 0:
-        return False, out, err or f"opencode exit={proc.returncode}"
-    if not out:
-        return False, "", err or "пустой ответ opencode"
-    return True, out, ""
+            # Как в run_feed: одного powershell/pid недостаточно, opencode живёт дальше.
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return False, "", f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
+        out = (out or "").strip()
+        err = (err or "").strip()
+        if proc.returncode != 0:
+            return False, out, err or f"opencode exit={proc.returncode}"
+        if not out:
+            return False, "", err or "пустой ответ opencode"
+        return True, out, ""
+    finally:
+        # Временный файл живёт ровно один ход и не попадает в корень очереди.
+        if tmp_path:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def dialog_state():
@@ -1475,6 +1524,7 @@ def dialog_worker():
                 "agent": DIALOG_AGENTS.get(who, ""),
                 "model": DIALOG_MODELS.get(who, ""),
                 "ok": ok,
+                "skipped": bool(not ok and who == "google"),
                 "text": text,
                 "error": err,
             }
@@ -1482,6 +1532,11 @@ def dialog_worker():
                 DIALOG["history"].append(entry)
                 DIALOG["turn"] = idx + 1
             if not ok:
+                # Сбой google-ai (капча, вёрстка, таймаут) не роняет совещание:
+                # фиксируем пропуск и передаём ход deepseek / mimo (P4.024).
+                if who == "google" and any(x != "google" for x in order):
+                    history.append(entry)
+                    continue
                 stop_reason = f"ход {idx + 1} ({entry['label']}) не выполнен: {err}"
                 break
             history.append(entry)

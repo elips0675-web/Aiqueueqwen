@@ -39,6 +39,16 @@ if "%FAKE_OPENCODE_MODE%"=="dialog-accept" (
   echo ===STATUS=== ACCEPT
   exit /b 0
 )
+if "%FAKE_OPENCODE_MODE%"=="dialog-google-fail" (
+  type "%~7" >> "%FAKE_DIALOG_LOG%"
+  if "%~3"=="google-ai" (
+    echo captcha detected 1>&2
+    exit /b 1
+  )
+  echo turn %~3 said: keep going
+  echo ===STATUS=== CONTINUE
+  exit /b 0
+)
 if "%FAKE_OPENCODE_MODE%"=="prompt" (
   echo ```text
   echo ===VERDICT===
@@ -481,14 +491,48 @@ def main():
         ok(d["turn"] < 9, f"лимит не должен быть исчерпан: {d['turn']}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
-        # 20. Сбой хода (exit=1) останавливает петлю с понятной причиной
+        # 20. Сбой хода (exit=1): google пропускается, останавливается deepseek (P4.024)
         os.environ["FAKE_OPENCODE_MODE"] = "fail"
         st, data = req("POST", "/api/dialog/start", {"question": "сбой", "maxTurns": 9})
         ok(st == 202, f"старт сбоя: {st} {data}")
         d = wait_dialog()
-        ok(len(d["history"]) == 1 and not d["history"][0]["ok"],
-           f"сбойный ход: {d['history']}")
+        ok(len(d["history"]) == 2, f"ожидалось 2 хода (пропущенный google + deepseek): {len(d['history'])}")
+        ok(d["history"][0]["ok"] is False and d["history"][0]["skipped"] is True,
+           f"сбойный google должен быть пропущен: {d['history'][0]}")
+        ok(d["history"][1]["ok"] is False and d["history"][1]["skipped"] is False,
+           f"сбой deepseek останавливает петлю: {d['history'][1]}")
         ok("не выполнен" in d["stop_reason"], f"причина остановки: {d['stop_reason']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 20б. P4.030 + P4.023 + P4.024: --file сохраняет %PATH%/кавычки,
+        # роли разные, падение google-ai не останавливает совещание
+        dialog_log.unlink(missing_ok=True)
+        before_prompt = {p for p in Path(tempfile.gettempdir()).glob("ai-queue-dialog-*.prompt")}
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-google-fail"
+        st, data = req("POST", "/api/dialog/start",
+                       {"question": 'вариант %PATH% и "кавычки" не ломаются', "maxTurns": 3})
+        ok(st == 202, f"старт google-fail: {st} {data}")
+        d = wait_dialog()
+        ok(d["turn"] == 3 and len(d["history"]) == 3, f"ожидалось 3 хода: {d}")
+        ok(not d["history"][0]["ok"] and d["history"][0]["skipped"] is True,
+           f"ход google должен быть помечен skipped: {d['history'][0]}")
+        ok(d["history"][1]["ok"] and d["history"][2]["ok"],
+           f"после пропуска google ходы deepseek/mimo должны пройти: {d['history']}")
+        ok("лимит ходов" in d["stop_reason"],
+           f"после пропуска петля должна дойти до лимита: {d['stop_reason']}")
+        captured = dialog_log.read_text(encoding="utf-8", errors="replace")
+        ok('вариант %PATH% и "кавычки" не ломаются' in captured,
+           "в --file промте исказились %PATH% или кавычки")
+        ok("Ты — исполнитель (deepseek flash)." in captured
+           and "Ты — ревьюер без права правки файлов (MiMo)." in captured,
+           "в промтах отсутствуют разделённые роли участников")
+        ok("Канал документации" in captured or "канал документации и фактов" in captured,
+           "в промте google отсутствует роль канала документации")
+        # Временный .prompt не остаётся в %TEMP% и не попадает в корень очереди
+        tmp_dir = Path(tempfile.gettempdir())
+        after_prompt = {p for p in tmp_dir.glob("ai-queue-dialog-*.prompt")}
+        ok(after_prompt <= before_prompt,
+           f"остались временные промты: {sorted(after_prompt - before_prompt)}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
         # 21. Временные файлы не остались
