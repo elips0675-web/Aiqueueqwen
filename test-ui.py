@@ -91,6 +91,10 @@ def main():
     # Лог аргументов фейка держим вне tmp: по нему проверяем, кого звал диалог,
     # и он не должен мешать сверке «диалог не создал ни одного файла».
     dialog_log = Path(tempfile.gettempdir()) / f"ai-queue-dialog-args-{os.getpid()}.log"
+    # Логи ходов диалога тоже держим вне tmp и вне %TEMP%: сценарий 18 требует
+    # чистого корня, а сами тесты не должны оставлять мусор в системном TEMP.
+    old_dlg_log_dir = os.environ.get("DIALOG_LOG_DIR")
+    dlg_log_dir = Path(tempfile.mkdtemp(prefix="ai-queue-dialog-logs-"))
     server = None
     try:
         shutil.copy2(HERE / "feed.ps1", tmp / "feed.ps1")
@@ -102,6 +106,7 @@ def main():
         os.environ["FAKE_OPENCODE_MODE"] = ""
         dialog_log.unlink(missing_ok=True)
         os.environ["FAKE_DIALOG_LOG"] = str(dialog_log)
+        os.environ["DIALOG_LOG_DIR"] = str(dlg_log_dir)
         os.environ["AI_QUEUE_ROOT"] = str(tmp)
         sys.path.insert(0, str(HERE))
         import ui
@@ -535,6 +540,61 @@ def main():
            f"остались временные промты: {sorted(after_prompt - before_prompt)}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
+        # 20в. P4.029 + P4.026: лог каждого хода в DIALOG_LOG_DIR (вне ROOT)
+        # и сжатие ранней истории в промте
+        dlg_logs = Path(tempfile.mkdtemp(prefix="ai-queue-dlg-logs-"))
+        old_dlg_dir = os.environ.get("DIALOG_LOG_DIR")
+        os.environ["DIALOG_LOG_DIR"] = str(dlg_logs)
+        try:
+            long_hist = [
+                {"n": i, "who": "deepseek", "label": "deepseek flash",
+                 "ok": True, "text": f"Первая строка хода {i}\n" + ("Я" * 5000)}
+                for i in range(1, 7)
+            ]
+            built = ui.dialog_prompt("mimo", "проверка сжатия", long_hist)
+            ok("Краткая сводка ранних ходов:" in built, "нет сводки ранних ходов")
+            ok("- Ход 1 (deepseek flash): Первая строка хода 1" in built,
+               f"ход 1 не свёрнут: {built[:300]}")
+            ok("--- Ход 2: deepseek flash ---" not in built,
+               "ход 2 не должен идти целиком")
+            ok("--- Ход 6: deepseek flash ---" in built and "…[обрезано]" in built,
+               "последний ход не включён или не обрезан по лимиту")
+            ok(len(built) < 20000, f"промт не сжался: {len(built)} симв.")
+
+            ui.dialog_turn("deepseek", "лог-тест", long_hist[-1:], turn_no=7)
+            log_files = list(dlg_logs.glob("*_t07_deepseek.log"))
+            ok(len(log_files) == 1, f"ожидался 1 лог хода 7, найдено {len(log_files)}")
+            ltxt = log_files[0].read_text(encoding="utf-8")
+            for marker in ("turn: 7", "who: deepseek", "agent: queue-readonly",
+                           "model: ", "duration_s: ", "exit_code: 0",
+                           "--- prompt ---", "--- output ---", "--- stderr ---"):
+                ok(marker in ltxt, f"в логе хода отсутствует {marker!r}")
+            ok("лог-тест" in ltxt, "в логе нет промта хода")
+            ok("Ты — исполнитель (deepseek flash)." in ltxt,
+               "в логе промта нет роли участника")
+
+            # Доделка к 6.txt: лог пишется и при таймауте (с частичным выводом)
+            os.environ["FAKE_OPENCODE_MODE"] = "slow"
+            t_ok, _t_text, t_err = ui.dialog_turn("mimo", "таймаут-тест", [],
+                                                  timeout=2, turn_no=8)
+            os.environ["FAKE_OPENCODE_MODE"] = ""
+            ok(t_ok is False and "не завершился" in t_err, f"таймаут хода: {t_err}")
+            t_logs = list(dlg_logs.glob("*_t08_mimo.log"))
+            ok(len(t_logs) == 1, f"лог таймаута не создан: {t_logs}")
+            t_txt = t_logs[0].read_text(encoding="utf-8")
+            ok("exit_code: timeout" in t_txt, f"нет exit_code: timeout: {t_txt[:200]}")
+            ok("--- output ---" in t_txt, "в логе таймаута нет секции output")
+
+            # Логи и промты не попадают в корень очереди (инвариант сценария 18)
+            ok(not list(tmp.glob("ai-queue-dialog-*")),
+               f"логи диалога попали в корень: {list(tmp.glob('ai-queue-dialog-*'))}")
+        finally:
+            if old_dlg_dir is None:
+                os.environ.pop("DIALOG_LOG_DIR", None)
+            else:
+                os.environ["DIALOG_LOG_DIR"] = old_dlg_dir
+            shutil.rmtree(dlg_logs, ignore_errors=True)
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
@@ -558,7 +618,12 @@ def main():
             os.environ.pop("FAKE_DIALOG_LOG", None)
         else:
             os.environ["FAKE_DIALOG_LOG"] = old_dialog_log
+        if old_dlg_log_dir is None:
+            os.environ.pop("DIALOG_LOG_DIR", None)
+        else:
+            os.environ["DIALOG_LOG_DIR"] = old_dlg_log_dir
         dialog_log.unlink(missing_ok=True)
+        shutil.rmtree(dlg_log_dir, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
 
 

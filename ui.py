@@ -1356,6 +1356,17 @@ DIALOG_ROLES = {
 DIALOG_FILE_INSTRUCTION = "Выполни инструкцию из прикреплённого файла."
 DIALOG_TMP_PREFIX = "ai-queue-dialog-"
 
+# Лимиты истории в промте (P4.026): последние N ходов целиком (с потолком по
+# длине), более ранние — одной строкой на ход. Иначе каждый ход несёт всю
+# историю и расход токенов растёт квадратично.
+DIALOG_MAX_HISTORY_TURNS = 4
+DIALOG_MAX_ENTRY_CHARS = 4000
+DIALOG_OLDER_LINE_CHARS = 240
+
+# Лог каждого хода (P4.029). Вне ROOT, чтобы сценарий «диалог не создаёт
+# файлы в корне» оставался верным; каталог задаётся DIALOG_LOG_DIR.
+DIALOG_LOG_DIR_ENV = "DIALOG_LOG_DIR"
+
 DIALOG = {
     "running": False,
     "stop": False,
@@ -1386,6 +1397,41 @@ def resolve_opencode():
     return None
 
 
+def dialog_log_dir() -> Path:
+    """Каталог логов ходов диалога: DIALOG_LOG_DIR, иначе %TEMP% (вне ROOT)."""
+    raw = (os.environ.get(DIALOG_LOG_DIR_ENV) or "").strip()
+    if raw:
+        return Path(raw)
+    return Path(tempfile.gettempdir()) / "ai-queue-dialog-logs"
+
+
+def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
+                     prompt, stdout, stderr, error) -> str:
+    """Лог одного хода (P4.029). Ошибка записи не должна ломать сам ход."""
+    try:
+        log_dir = dialog_log_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        path = log_dir / f"{stamp}__{os.getpid()}_t{int(turn_no):02d}_{who}.log"
+        content = (
+            f"turn: {turn_no}\n"
+            f"who: {who}\n"
+            f"agent: {agent}\n"
+            f"model: {model}\n"
+            f"duration_s: {float(duration_s):.2f}\n"
+            f"exit_code: {exit_code}\n"
+            f"error: {error}\n"
+            f"--- prompt ---\n{prompt}\n"
+            f"--- output ---\n{stdout}\n"
+            f"--- stderr ---\n{stderr}\n"
+        )
+        atomic_write(path, content)
+        return str(path)
+    except Exception:
+        # Логирование — побочный эффект: его сбой не должен ронять диалог.
+        return ""
+
+
 def dialog_prompt(who: str, question: str, history) -> str:
     lines = [
         "Ты участвуешь в совещании трёх ИИ по теме ниже. "
@@ -1394,13 +1440,33 @@ def dialog_prompt(who: str, question: str, history) -> str:
         "Тема: " + str(question),
         "",
     ]
-    for h in history:
-        lines.append(f"--- Ход {h.get('n')}: {h.get('label') or h.get('who')} ---")
+    items = list(history or [])
+    older = items[:-DIALOG_MAX_HISTORY_TURNS] if len(items) > DIALOG_MAX_HISTORY_TURNS else []
+    recent = items[-DIALOG_MAX_HISTORY_TURNS:]
+
+    if older:
+        lines.append("Краткая сводка ранних ходов:")
+        for h in older:
+            label = h.get("label") or h.get("who")
+            if h.get("ok"):
+                summary = first_line(h.get("text") or "")[:DIALOG_OLDER_LINE_CHARS]
+            else:
+                summary = f"[пропущен: {h.get('error') or 'ошибка'}]"[:DIALOG_OLDER_LINE_CHARS]
+            lines.append(f"- Ход {h.get('n')} ({label}): {summary}")
+        lines.append("")
+
+    for h in recent:
+        label = h.get("label") or h.get("who")
+        lines.append(f"--- Ход {h.get('n')}: {label} ---")
         if h.get("ok"):
-            lines.append(str(h.get("text") or ""))
+            text = str(h.get("text") or "")
+            if len(text) > DIALOG_MAX_ENTRY_CHARS:
+                text = text[:DIALOG_MAX_ENTRY_CHARS] + "\n…[обрезано]"
+            lines.append(text)
         else:
             lines.append(f"[пропущен из-за ошибки: {h.get('error') or 'неизвестно'}]")
         lines.append("")
+
     role = DIALOG_ROLES.get(who)
     if role:
         lines.append(role)
@@ -1427,15 +1493,25 @@ def dialog_status_accepts(text) -> bool:
     return token.startswith("ПРИНЯТЬ") or token.startswith("ACCEPT")
 
 
-def dialog_turn(who: str, question: str, history, timeout=None):
+def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0):
     """Один ход: вернёт (ok, text, error). Промт уходит через --file из %TEMP%."""
-    exe = resolve_opencode()
-    if not exe:
-        return False, "", "opencode не найден: ни в PATH, ни в LOCALAPPDATA"
     limit = int(timeout or DIALOG_TURN_TIMEOUT)
     prompt = dialog_prompt(who, question, history)
+    agent = DIALOG_AGENTS[who]
+    model = DIALOG_MODELS[who]
+    started = time.monotonic()
+    exit_code = None
+    out = ""
+    err = ""
+    error_msg = ""
     tmp_path = ""
     try:
+        # Всё тело — внутри try: любой исход хода (нет opencode, OSError,
+        # таймаут, ненулевой exit) должен попасть в лог (P4.029).
+        exe = resolve_opencode()
+        if not exe:
+            error_msg = "opencode не найден: ни в PATH, ни в LOCALAPPDATA"
+            return False, "", error_msg
         # Дескриптор закрывается до старта дочернего процесса: на Windows
         # открытый файл мешает чтению.
         with tempfile.NamedTemporaryFile(
@@ -1445,7 +1521,7 @@ def dialog_turn(who: str, question: str, history, timeout=None):
             tf.write(prompt)
             tmp_path = tf.name
         cmd = [
-            exe, "run", "--agent", DIALOG_AGENTS[who], "--model", DIALOG_MODELS[who],
+            exe, "run", "--agent", agent, "--model", model,
             "--file", tmp_path, DIALOG_FILE_INSTRUCTION,
         ]
         try:
@@ -1454,25 +1530,44 @@ def dialog_turn(who: str, question: str, history, timeout=None):
                 text=True, encoding="utf-8", errors="replace", cwd=str(ROOT),
             )
         except OSError as exc:
-            return False, "", f"не удалось запустить opencode: {exc}"
+            error_msg = f"не удалось запустить opencode: {exc}"
+            return False, "", error_msg
         try:
             out, err = proc.communicate(timeout=limit)
+            exit_code = proc.returncode
         except subprocess.TimeoutExpired:
             # Как в run_feed: одного powershell/pid недостаточно, opencode живёт дальше.
+            exit_code = "timeout"
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
             try:
-                proc.communicate(timeout=10)
+                # Частичный вывод до убийства — он и нужен в логе при таймауте.
+                out, err = proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
-            return False, "", f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
+                try:
+                    out, err = proc.communicate(timeout=5)
+                except Exception:
+                    pass
+            out = (out or "").strip()
+            err = (err or "").strip()
+            error_msg = f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
+            return False, "", error_msg
         out = (out or "").strip()
         err = (err or "").strip()
         if proc.returncode != 0:
-            return False, out, err or f"opencode exit={proc.returncode}"
+            error_msg = err or f"opencode exit={proc.returncode}"
+            return False, out, error_msg
         if not out:
-            return False, "", err or "пустой ответ opencode"
+            error_msg = err or "пустой ответ opencode"
+            return False, "", error_msg
         return True, out, ""
     finally:
+        # Лог хода (P4.029): агент, модель, длительность, exit code, промт,
+        # полный вывод и ошибка — в DIALOG_LOG_DIR, минуя корень очереди.
+        write_dialog_log(
+            turn_no, who, agent, model, time.monotonic() - started,
+            exit_code, prompt, out, err, error_msg,
+        )
         # Временный файл живёт ровно один ход и не попадает в корень очереди.
         if tmp_path:
             try:
@@ -1516,7 +1611,7 @@ def dialog_worker():
                     break
                 idx = DIALOG["turn"]
                 who = order[idx % len(order)]
-            ok, text, err = dialog_turn(who, question, history)
+            ok, text, err = dialog_turn(who, question, history, turn_no=idx + 1)
             entry = {
                 "n": idx + 1,
                 "who": who,
