@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "generator": "tools/build-test-snapshot.py",
+  "format": "снимок в стиле E:\\info-main\\00-Общее\\tools\\build-snapshot.mjs",
+  "label": "D:\\ai-queue — очередь разбора .txt",
+  "root": "E:\\Aiqueue",
+  "out": "test",
+  "date": "2026-12-25",
+  "dateHuman": "25.12.2026",
+  "git": {
+    "branch": "master"
+  },
+  "sources": [
+    {
+      "path": ".gitignore",
+      "bytes": 226,
+      "lines": 14,
+      "bom": false,
+      "sha256": "5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289"
+    },
+    {
+      "path": "README.md",
+      "bytes": 18437,
+      "lines": 216,
+      "bom": false,
+      "sha256": "8022eba34db5040dd9876cbeee31b5ef0f73c81688a00ed1725090a87e1f365c"
+    },
+    {
+      "path": "agent-prompt.txt",
+      "bytes": 4022,
+      "lines": 31,
+      "bom": false,
+      "sha256": "9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4"
+    },
+    {
+      "path": "feed.ps1",
+      "bytes": 19135,
+      "lines": 480,
+      "bom": true,
+      "sha256": "6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c"
+    },
+    {
+      "path": "test-feed.ps1",
+      "bytes": 16345,
+      "lines": 276,
+      "bom": true,
+      "sha256": "a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290"
+    },
+    {
+      "path": "test-ui.py",
+      "bytes": 23438,
+      "lines": 408,
+      "bom": false,
+      "sha256": "e80fc4d4fa066f2579d1408cb36205089ce56f3fabb8dc98c7bc0add9baaa6b1"
+    },
+    {
+      "path": "opencode.jsonc",
+      "bytes": 2817,
+      "lines": 54,
+      "bom": false,
+      "sha256": "e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f"
+    },
+    {
+      "path": "start-ui.cmd",
+      "bytes": 917,
+      "lines": 21,
+      "bom": false,
+      "sha256": "fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141"
+    },
+    {
+      "path": "check.cmd",
+      "bytes": 462,
+      "lines": 14,
+      "bom": false,
+      "sha256": "dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094"
+    },
+    {
+      "path": "ui.py",
+      "bytes": 83930,
+      "lines": 2071,
+      "bom": false,
+      "sha256": "b52175e55a7cef92bdb73109ef4b9ffe786949965ded78ce3e67b8cf215d0f26"
+    },
+    {
+      "path": "round.py",
+      "bytes": 9571,
+      "lines": 256,
+      "bom": false,
+      "sha256": "eb0c42b0942701dacb36f9a399c7234eaa1b625594e2cc01c388b326d347db35"
+    },
+    {
+      "path": "Что доделать.txt",
+      "bytes": 8802,
+      "lines": 30,
+      "bom": false,
+      "sha256": "2f80dc9bba93f89c90a5b21476765c0786a98b7e78f2c2057645b2551ff9cfef"
+    },
+    {
+      "path": "Что сделано.txt",
+      "bytes": 32937,
+      "lines": 39,
+      "bom": false,
+      "sha256": "8c77f4acda77fe9cc0e7c39f822afe11d0a28fb8a23411f0cd2fea1834063e2d"
+    }
+  ],
+  "tools": [
+    {
+      "path": "tools/build-test-snapshot.py",
+      "bytes": 22416,
+      "bom": false,
+      "lines": 559,
+      "sha256": "def81d1ecd39b3b6a315a9a43a5ae1e804c80734b768796fa17754d3f912ae3b"
+    }
+  ],
+  "runtime": {
+    "stateDataRows": 0,
+    "stateHeaderOnly": true,
+    "dirs": {
+      "inbox": 0,
+      "done": 0,
+      "failed": 0,
+      "verdicts": 0,
+      "prompts": 0,
+      "logs": 0,
+      "quarantine": 0
+    }
+  },
+  "excluded": [
+    {
+      "path": "test/**",
+      "reason": "каталог сборки снимка и его выходы"
+    },
+    {
+      "path": ".git/**",
+      "reason": "служебные файлы git"
+    },
+    {
+      "path": "inbox/**",
+      "reason": "runtime: входящие .txt"
+    },
+    {
+      "path": "done/**",
+      "reason": "runtime: успешно разобранные входные .txt"
+    },
+    {
+      "path": "failed/**",
+      "reason": "runtime: входные .txt с ошибкой"
+    },
+    {
+      "path": "verdicts/**",
+      "reason": "runtime: вердикты по SHA-256"
+    },
+    {
+      "path": "prompts/**",
+      "reason": "runtime: промты для Google-режима"
+    },
+    {
+      "path": "logs/**",
+      "reason": "runtime: полные логи вызовов"
+    },
+    {
+      "path": "quarantine/**",
+      "reason": "runtime: карточки карантинного экспорта итогов ПРИНЯТЬ"
+    },
+    {
+      "path": "state.tsv",
+      "reason": "runtime: статусы прогонов по SHA-256"
+    },
+    {
+      "path": "state.tsv.*.tmp",
+      "reason": "runtime: временный 파일 записи state.tsv"
+    },
+    {
+      "path": "queue-map.json",
+      "reason": "runtime: связь файл inbox → проект и раунд"
+    },
+    {
+      "path": "feed.lock",
+      "reason": "runtime: блокировка запущенного feed.ps1"
+    },
+    {
+      "path": "__pycache__/**",
+      "reason": "кэш Python"
+    },
+    {
+      "path": "tools/**",
+      "reason": "инструмент сборки снимка, не содержание очереди"
+    },
+    {
+      "path": "Анализ/**",
+      "reason": "архив разборов проектов: не входит в снимок очереди"
+    },
+    {
+      "path": "План.txt",
+      "reason": "вне списка источников снимка (1076 байт)"
+    }
+  ],
+  "coverage": {
+    "sources": 13,
+    "inSlices": 13,
+    "orphaned": [],
+    "duplicated": []
+  },
+  "outputs": [
+    {
+      "file": "01-context.txt",
+      "kind": "context",
+      "documents": null,
+      "chars": 36024,
+      "tokens": 12614,
+      "sha256": "be4e1cb07072a8dbfa9e8da25283e65194fea414109c816dd3d1c5869f3d2bca"
+    },
+    {
+      "file": "02-structure.txt",
+      "kind": "slice",
+      "documents": 0,
+      "chars": 3073,
+      "tokens": 973,
+      "sha256": "f6ad958f22a83e1a83c6908005ce587d8716aa8903fd20429ecf8e8a7b19d805"
+    },
+    {
+      "file": "03-feed.txt",
+      "kind": "slice",
+      "documents": 2,
+      "chars": 32816,
+      "tokens": 9623,
+      "sha256": "4776b473f2b45beba8a42ef40aed424dc1eadc24af4cbb766c4a6976015e4abc"
+    },
+    {
+      "file": "04-ui.txt",
+      "kind": "slice",
+      "documents": 5,
+      "chars": 111106,
+      "tokens": 32179,
+      "sha256": "386aae93d615241121fbdeea53e140f08cbd53e874d83c471f2260eb5c9bf3b4"
+    },
+    {
+      "file": "05-agent-config.txt",
+      "kind": "slice",
+      "documents": 2,
+      "chars": 5350,
+      "tokens": 1781,
+      "sha256": "268da8735937a61c77eb4049f7b5772d6c03dfb16822e9a33e96256236807323"
+    },
+    {
+      "file": "06-docs.txt",
+      "kind": "slice",
+      "documents": 4,
+      "chars": 42488,
+      "tokens": 14913,
+      "sha256": "78bfa91697f1db47d1843b69dfd8d241e8e8d195b3209b5f156bcc6d6c881091"
+    },
+    {
+      "file": "ALL-IN-ONE.txt",
+      "kind": "all-in-one",
+      "documents": 13,
+      "chars": 232277,
+      "tokens": 72494,
+      "sha256": "ec5f4fa565b2213434b3e13bc07df593cdc381e8c80066f0e454d676bde9a720"
+    }
+  ],
+  "compactOutputs": [
+    {
+      "file": "compact/01-context.txt",
+      "kind": "compact",
+      "documents": null,
+      "chars": 36024,
+      "tokens": 12614,
+      "sha256": "be4e1cb07072a8dbfa9e8da25283e65194fea414109c816dd3d1c5869f3d2bca"
+    },
+    {
+      "file": "compact/02-code.txt",
+      "kind": "compact",
+      "documents": 7,
+      "chars": 143900,
+      "tokens": 41787,
+      "sha256": "e994760f60cc2e1f3245c0d413b125163f9a053fa3cb893dfd541781bf373c2d"
+    },
+    {
+      "file": "compact/03-config-docs.txt",
+      "kind": "compact",
+      "documents": 6,
+      "chars": 47780,
+      "tokens": 16674,
+      "sha256": "0fd20e319fa3f99ca91381210dc59014b367d7c88f95f3f9958d6c0b729c4031"
+    }
+  ],
+  "readme": {
+    "file": "README.md",
+    "manual": true
+  },
+  "manifest": {
+    "file": "snapshot-manifest.json"
+  }
+}

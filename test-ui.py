@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""HTTP-проверки ui.py без LLM: временный AI_QUEUE_ROOT, подменный opencode.cmd.
+
+Запуск: python -B test-ui.py
+Ничего не меняет в рабочем корне очереди; по завершении удаляет временный каталог.
+"""
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CHECKS = 0
+
+FAKE_CMD = """@echo off
+if "%FAKE_OPENCODE_MODE%"=="fail" (
+  echo fake opencode failure 1>&2
+  exit /b 1
+)
+if "%FAKE_OPENCODE_MODE%"=="slow" (
+  ping -n 4 127.0.0.1 >nul
+)
+if "%FAKE_OPENCODE_MODE%"=="prompt" (
+  echo ```text
+  echo ===VERDICT===
+  echo CLARIFY - test verdict
+  echo ===GOOGLE_PROMPT===
+  echo Ask google prompt text
+  echo ===END===
+  echo ```
+  exit /b 0
+)
+echo ```text
+echo ===VERDICT===
+echo ACCEPT - test verdict
+echo ===GOOGLE_PROMPT===
+echo -
+echo ===END===
+echo ```
+exit /b 0
+"""
+
+SLOW_FEED = """$p = Start-Process -FilePath ping.exe -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden
+$p.Id | Out-File -FilePath (Join-Path $PSScriptRoot 'child.pid') -Encoding ascii
+Start-Sleep -Seconds 30
+"""
+
+
+def ok(cond, msg):
+    global CHECKS
+    CHECKS += 1
+    if not cond:
+        raise AssertionError(msg)
+
+
+def main():
+    tmp = Path(tempfile.mkdtemp(prefix="ai-queue-ui-test-"))
+    old_path = os.environ.get("PATH", "")
+    old_mode = os.environ.get("FAKE_OPENCODE_MODE")
+    old_root = os.environ.get("AI_QUEUE_ROOT")
+    server = None
+    try:
+        shutil.copy2(HERE / "feed.ps1", tmp / "feed.ps1")
+        shutil.copy2(HERE / "agent-prompt.txt", tmp / "agent-prompt.txt")
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "opencode.cmd").write_text(FAKE_CMD, encoding="ascii")
+        os.environ["PATH"] = str(bin_dir) + os.pathsep + old_path
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+        os.environ["AI_QUEUE_ROOT"] = str(tmp)
+        sys.path.insert(0, str(HERE))
+        import ui
+        from http.server import ThreadingHTTPServer
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
+        port = server.server_address[1]
+        ui.PORT = port
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def req(method, path, payload=None, headers=None, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+            hdrs = {"Content-Type": "application/json"}
+            if headers:
+                hdrs.update(headers)
+            if body is None and payload is not None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            try:
+                conn.request(method, path, body=body, headers=hdrs)
+                resp = conn.getresponse()
+                raw = resp.read()
+                status = resp.status
+            finally:
+                conn.close()
+            try:
+                return status, json.loads(raw.decode("utf-8"))
+            except ValueError:
+                return status, raw.decode("utf-8", errors="replace")
+
+        def wait_job(timeout=90):
+            # Без ok(): число опросов /api/job плавает, и счётчик проверок
+            # становился недетерминированным.
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                st, job = req("GET", "/api/job")
+                if st != 200:
+                    raise AssertionError(f"/api/job: HTTP {st}")
+                if not job["running"]:
+                    return job
+                time.sleep(0.3)
+            raise AssertionError("задача не завершилась за отведённое время")
+
+        # 1. Экраны и пустой архив
+        for path in ("/", "/queue", "/archive"):
+            st, body = req("GET", path)
+            ok(st == 200 and "<html" in body, f"GET {path}: HTTP {st}")
+        st, data = req("GET", "/api/archive")
+        ok(st == 200 and data["rows"] == [], f"пустой /api/archive: {st}")
+
+        # 2. Чужой Origin и чужой Host -> 403, файл не создан
+        st, _ = req("POST", "/api/save", {"slug": "evil", "text": "x", "run": False},
+                    {"Origin": "http://evil.example"})
+        ok(st == 403, f"чужой Origin: ожидался 403, получен {st}")
+        st, _ = req("POST", "/api/save", {"slug": "evil", "text": "x", "run": False},
+                    {"Host": "evil.example:8765"})
+        ok(st == 403, f"чужой Host (POST): ожидался 403, получен {st}")
+        st, _ = req("GET", "/api/state", headers={"Host": "evil.example:8765"})
+        ok(st == 403, f"чужой Host (GET): ожидался 403, получен {st}")
+        ok(not list((tmp / "inbox").glob("*.txt")), "запрещённые запросы создали файл в inbox")
+
+        # 3. Content-Type / Content-Length / размер тела / битый JSON
+        st, _ = req("POST", "/api/save", body=b"{}", headers={"Content-Type": "text/plain"})
+        ok(st == 415, f"text/plain: ожидался 415, получен {st}")
+        st, _ = req("POST", "/api/save", body=b"{}", headers={"Content-Length": "abc"})
+        ok(st == 400, f"Content-Length abc: ожидался 400, получен {st}")
+        st, _ = req("POST", "/api/run", body=None,
+                    headers={"Content-Length": str(6 * 1024 * 1024)})
+        ok(st == 413, f"тело 6 МБ: ожидался 413, получен {st}")
+        st, _ = req("POST", "/api/save", body=b"{not json")
+        ok(st == 400, f"битый JSON: ожидался 400, получен {st}")
+
+        # 4. save run=false: файл целиком, строка 'не скормил', без .tmp
+        st, data = req("POST", "/api/save", {"slug": "smoke", "text": "Тестовый текст", "run": False})
+        ok(st == 200 and "exit=0" in data["message"], f"save run=false: {st} {data}")
+        inbox_files = list((tmp / "inbox").glob("*.txt"))
+        ok(len(inbox_files) == 1, "save run=false: файл не появился в inbox")
+        ok(inbox_files[0].read_text(encoding="utf-8") == "Тестовый текст\n",
+           "save run=false: содержимое файла неверно")
+        st, rows = req("GET", "/api/state")
+        ok(st == 200 and len(rows) == 1 and rows[0]["status"] == "не скормил",
+           f"state после run=false: {rows}")
+
+        # 5. save run=true: фоновая задача, вердикт, input_mode: file
+        st, data = req("POST", "/api/save", {"slug": "runner", "text": "Текст для прогона", "run": True})
+        ok(st == 202 and data.get("job_id"), f"save run=true: {st} {data}")
+        job = wait_job()
+        ok("exit=0" in job["output"], f"задача завершилась не с 0: {job['output']}")
+        st, rows = req("GET", "/api/state")
+        runner = [r for r in rows if "runner" in r["file"]]
+        ok(len(runner) == 1 and runner[0]["status"] == "скормил", f"строка runner: {runner}")
+        ok(runner[0]["verdict_short"] == "ACCEPT - test verdict", "verdict_short неверен")
+        log_text = (tmp / runner[0]["log"]).read_text(encoding="utf-8")
+        ok("input_mode: file" in log_text, "ожидался input_mode: file (всегда --file)")
+        ok(list((tmp / "done").glob("*runner*.txt")), "runner не перенесён в done")
+
+        # 6. Параллельные запуски: 409; save_archive откатывает копию inbox
+        os.environ["FAKE_OPENCODE_MODE"] = "slow"
+        st, data = req("POST", "/api/run", {})
+        ok(st == 202, f"первый /api/run: {st}")
+        st, _ = req("POST", "/api/run", {})
+        ok(st == 409, f"второй /api/run: ожидался 409, получен {st}")
+        st, data = req("POST", "/api/archive/save",
+                       {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
+        ok(st == 409, f"archive/save при занятой задаче: ожидался 409, получен {st}")
+        today = time.strftime("%d%m%y")
+        vhod = tmp / "Анализ" / today / "Проекты" / "P1" / "Вход"
+        ok(len(list(vhod.glob("*.txt"))) == 1, "409: архивная копия в Вход должна остаться")
+        ok(not list((tmp / "inbox").glob("*busy*.txt")), "409: копия inbox должна быть убрана")
+        job = wait_job()
+        ok("exit=0" in job["output"], f"slow-задача: {job['output']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 7. /api/file: traversal закрыт, рабочий файл читается
+        st, _ = req("GET", "/api/file?path=..%5Cagent-prompt.txt")
+        ok(st == 404, f"traversal ..\\agent-prompt.txt: ожидался 404, получен {st}")
+        st, _ = req("GET", "/api/file?path=state.tsv")
+        ok(st == 404, f"state.tsv через /api/file: ожидался 404, получен {st}")
+        from urllib.parse import quote
+        st, data = req("GET", "/api/file?path=" + quote(runner[0]["verdict_file"]))
+        ok(st == 200 and "ACCEPT - test verdict" in data["content"], "чтение вердикта через /api/file")
+
+        # 8. Раунды: prompt -> run -> next, раскладка в Вердикт opencode\\1\\
+        st, data = req("POST", "/api/round/prompt",
+                       {"project": "Ai queue", "round": 1, "base": 1, "text": "Ответ Google 1"})
+        ok(st == 200, f"round/prompt: {st} {data}")
+        ok((tmp / "Анализ" / today / "Проекты" / "Ai queue" / "Промты гугл" / "1" / "1.txt").is_file(),
+           "round/prompt: файл раунда не создан")
+        st, data = req("POST", "/api/round/run", {"project": "Ai queue", "round": 1, "base": 1})
+        ok(st == 202, f"round/run: {st} {data}")
+        job = wait_job()
+        ok("exit=0" in job["output"], f"round/run задача: {job['output']}")
+        ok(job["result"] and job["result"]["verdict_short"] == "ACCEPT - test verdict",
+           f"result раунда: {job['result']}")
+        oc1 = tmp / "Анализ" / today / "Проекты" / "Ai queue" / "Вердикт opencode" / "1"
+        ok((oc1 / "1.verdict.txt").is_file() and (oc1 / "1.log").is_file(),
+           "round/run: вердикт/лог не разложены в Вердикт opencode\\1")
+        qmap = json.loads((tmp / "queue-map.json").read_text(encoding="utf-8"))
+        ok(qmap == {}, f"queue-map.json не очищен: {qmap}")
+        st, data = req("POST", "/api/round/next",
+                       {"project": "Ai queue", "fromRound": 1, "text": "Ответ Google 2"})
+        ok(st == 200, f"round/next: {st} {data}")
+        ok((tmp / "Анализ" / today / "Проекты" / "Ai queue" / "Промты гугл" / "2" / "2.txt").is_file(),
+           "round/next: файл 2\\2.txt не создан")
+
+        # 9. Анализы моделей по раундам не перезаписывают друг друга
+        st, d1 = req("POST", "/api/round/analysis",
+                     {"project": "Ai queue", "round": 1, "base": 1, "model": "deepseek",
+                      "text": "Анализ раунда 1"})
+        ok(st == 200 and "\\1\\" in d1["path"], f"анализ раунда 1: {st} {d1}")
+        st, d2 = req("POST", "/api/round/analysis",
+                     {"project": "Ai queue", "round": 2, "base": 1, "model": "deepseek",
+                      "text": "Анализ раунда 2"})
+        ok(st == 200 and "\\2\\" in d2["path"], f"анализ раунда 2: {st} {d2}")
+        # строку архива создаёт вход раунда, а не файл анализа
+        st, _ = req("POST", "/api/round/prompt",
+                    {"project": "Ai queue", "round": 2, "base": 1, "text": "Ответ Google раунд 2 base 1"})
+        ok(st == 200, f"вход раунда 2 base=1: {st}")
+        chat = tmp / "Анализ" / today / "Проекты" / "Ai queue" / "Анализ ИИ чатов" / "Анализ deepseek"
+        ok((chat / "1" / "1.txt").read_text(encoding="utf-8").strip() == "Анализ раунда 1",
+           "анализ раунда 1 перезаписан")
+        ok((chat / "2" / "1.txt").read_text(encoding="utf-8").strip() == "Анализ раунда 2",
+           "анализ раунда 2 не сохранён отдельно")
+        st, data = req("GET", "/api/archive")
+        rows = {(r["round"], r["base"]): r for r in data["rows"] if r["project"] == "Ai queue"}
+        ok(rows[(1, "1")]["models"]["deepseek"]["text"] == "Анализ раунда 1",
+           "архив: анализ раунда 1 base=1 неверен")
+        ok(rows[(2, "1")]["models"]["deepseek"]["text"] == "Анализ раунда 2",
+           "архив: анализ раунда 2 base=1 неверен")
+        st, d3 = req("POST", "/api/round/analysis",
+                     {"project": "Ai queue", "base": "note", "model": "qwen", "text": "Плоский анализ"})
+        ok(st == 200 and "\\Анализ qwen\\note.txt" in d3["path"],
+           f"плоский анализ без раунда: {st} {d3}")
+        st, _ = req("POST", "/api/round/analysis",
+                    {"project": "Ai queue", "round": 1, "model": "gpt", "text": "x"})
+        ok(st == 400, f"неизвестная модель: ожидался 400, получен {st}")
+        st, _ = req("POST", "/api/round/prompt", {"project": "Ai queue", "round": 0, "text": "x"})
+        ok(st == 400, f"раунд 0: ожидался 400, получен {st}")
+
+        # 9б. P3.010: облегчённый архив, пагинация и detail по требованию
+        st, full = req("GET", "/api/archive")
+        ok(st == 200 and full["rows"], f"полный /api/archive: {st}")
+        total = len(full["rows"])
+        st, light = req("GET", "/api/archive?light=1")
+        ok(st == 200 and len(light["rows"]) == total,
+           f"light: rows={len(light['rows'])} full={total}")
+        frow = next((r for r in full["rows"]
+                     if r["project"] == "Ai queue" and r["round"] == 1 and r["base"] == "1"), None)
+        lrow = next((r for r in light["rows"]
+                     if r["project"] == "Ai queue" and r["round"] == 1 and r["base"] == "1"), None)
+        ok(frow is not None and lrow is not None, "строки раунда 1 base=1 не найдены")
+        ok(frow["models"]["deepseek"]["text"] == "Анализ раунда 1", "полный архив потерял текст анализа")
+        ok(lrow["models"]["deepseek"].get("verdict") == "Анализ раунда 1"
+           and "text" not in lrow["models"]["deepseek"], "light-анализ должен отдавать только вердикт")
+        ok(lrow["input"] is None and lrow["inputExists"] is True, "light: input не читается, inputExists=true")
+        ok(all("text" not in o for o in lrow["opencode"]), "light: тексты вердиктов не должны отдаваться")
+        ok(isinstance(lrow["prompt"].get("exists"), bool) and "text" not in lrow["prompt"],
+           "light: промт без текста")
+        st, page1 = req("GET", "/api/archive?light=1&page=1&pageSize=2")
+        ok(st == 200 and len(page1["rows"]) == 2 and page1["total"] == total and page1["page"] == 1,
+           f"страница 1: {st} {len(page1.get('rows', []))}")
+        st, page99 = req("GET", f"/api/archive?light=1&page={total + 5}&pageSize=2")
+        ok(st == 200 and page99["rows"] == [], f"страница за границей: {st}")
+        st, _ = req("GET", "/api/archive?pageSize=0")
+        ok(st == 400, f"pageSize=0: ожидался 400, получен {st}")
+        st, _ = req("GET", "/api/archive?page=abc")
+        ok(st == 400, f"page=abc: ожидался 400, получен {st}")
+        st, det = req("GET", "/api/archive/detail?project=" + quote("Ai queue")
+                      + "&dateKey=" + today + "&round=1&base=1")
+        ok(st == 200 and det["row"]["input"] == "Ответ Google 1"
+           and det["row"]["models"]["deepseek"]["text"] == "Анализ раунда 1",
+           f"detail раунда: {st} {det}")
+        flat = next((r for r in full["rows"] if r["project"] == "P1"), None)
+        ok(flat is not None, "плоская строка P1 не найдена")
+        st, det = req("GET", "/api/archive/detail?project=P1&dateKey=" + today
+                      + "&base=" + quote(flat["base"]))
+        ok(st == 200 and det["row"]["input"] == "Текст при занятой задаче",
+           f"detail плоской строки: {st} {det}")
+        st, _ = req("GET", "/api/archive/detail?project=P1&base=net-takogo")
+        ok(st == 404, f"detail несуществующей строки: ожидался 404, получен {st}")
+        st, _ = req("GET", "/api/archive/detail?project=P1")
+        ok(st == 400, f"detail без base: ожидался 400, получен {st}")
+
+        # 10. Карантин: confirm, только ПРИНЯТЬ, дубль по SHA-256
+        qproj = tmp / "Анализ" / today / "Проекты" / "Q"
+        (qproj / "Промты гугл" / "1").mkdir(parents=True)
+        (qproj / "Вердикт opencode" / "1").mkdir(parents=True)
+        qinput = qproj / "Промты гугл" / "1" / "1.txt"
+        qinput.write_text("Вход карантина\n", encoding="utf-8", newline="\n")
+        qverdict = qproj / "Вердикт opencode" / "1" / "1.verdict.txt"
+        qverdict.write_text("ПРИНЯТЬ — тестовый итог\n", encoding="utf-8", newline="\n")
+        payload = {"project": "Q", "round": 1, "base": 1}
+        st, _ = req("POST", "/api/quarantine/export", payload)
+        ok(st == 400, f"карантин без confirm: ожидался 400, получен {st}")
+        st, data = req("POST", "/api/quarantine/export", {**payload, "confirm": True})
+        ok(st == 200, f"карантин ПРИНЯТЬ: {st} {data}")
+        sha = hashlib.sha256(qinput.read_bytes()).hexdigest()
+        ok((tmp / "quarantine" / (sha + ".md")).is_file(), "карточка карантина не создана")
+        st, _ = req("POST", "/api/quarantine/export", {**payload, "confirm": True})
+        ok(st == 409, f"повтор карантина: ожидался 409, получен {st}")
+        qverdict.write_text("УТОЧНИТЬ — тестовый итог\n", encoding="utf-8", newline="\n")
+        st, _ = req("POST", "/api/quarantine/export", {**payload, "confirm": True})
+        ok(st == 400, f"карантин не-ПРИНЯТЬ: ожидался 400, получен {st}")
+
+        # 11. Зарезервированные имена Windows не роняют сохранение
+        st, data = req("POST", "/api/round/analysis",
+                       {"project": "CON", "base": "NUL", "model": "qwen", "text": "x"})
+        ok(st == 200 and "CON_" in data["path"] and "NUL_" in data["path"],
+           f"CON/NUL: {st} {data}")
+
+        # 12. Ошибка чтения state.tsv -> 500 JSON, а не обрыв соединения
+        state = tmp / "state.tsv"
+        backup = tmp / "state.tsv.bak"
+        state.rename(backup)
+        state.mkdir()
+        try:
+            st, data = req("GET", "/api/state")
+            ok(st == 500 and "message" in data, f"state.tsv-каталог: ожидался 500 JSON, получен {st}")
+        finally:
+            state.rmdir()
+            backup.rename(state)
+
+        # 13. Подбор лога: точный суффикс, а не подстрока
+        proj = tmp / "logproj"
+        ld = proj / "Вердикт opencode" / "1"
+        ld.mkdir(parents=True)
+        (ld / "2026-12-25_001__other.log").write_text("чужой лог", encoding="utf-8")
+        _v, _p, lf = ui.round_artifact_paths(proj, 1, "1")
+        ok(lf is None, f"подстрока не должна матчить чужой лог: {lf}")
+        (ld / "2026-12-25_002__1.log").write_text("мой лог", encoding="utf-8")
+        _v, _p, lf = ui.round_artifact_paths(proj, 1, "1")
+        ok(lf is not None and lf.name.endswith("__1.log"), f"точный суффикс не найден: {lf}")
+
+        # 14. Таймаут run_feed убивает дерево процессов (powershell + ping)
+        slow = tmp / "slow-feed.ps1"
+        slow.write_text(SLOW_FEED, encoding="utf-8")
+        old_feed = ui.FEED
+        ui.FEED = slow
+        try:
+            out = ui.run_feed(sync_only=True, timeout=3)
+            ok(out.startswith("exit=timeout"), f"ожидался exit=timeout: {out}")
+            child_pid = (tmp / "child.pid").read_text(encoding="ascii").strip()
+            ok(child_pid.isdigit(), f"child.pid не записан: {child_pid!r}")
+            time.sleep(0.5)
+            tl = subprocess.run(["tasklist", "/FI", f"PID eq {child_pid}", "/NH", "/FO", "CSV"],
+                                capture_output=True, text=True, errors="replace")
+            ok(f'"{child_pid}"' not in tl.stdout,
+               f"дочерний ping PID {child_pid} пережил таймаут: {tl.stdout}")
+        finally:
+            ui.FEED = old_feed
+
+        # 15. JS обоих экранов синтаксически валиден (node --check)
+        node = shutil.which("node")
+        if node:
+            for name, html in (("archive", ui.HTML_ARCHIVE), ("queue", ui.HTML_QUEUE)):
+                scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+                ok(scripts, f"{name}: <script> не найден")
+                js = tmp / f"{name}.js"
+                js.write_text("\n".join(scripts), encoding="utf-8")
+                r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+                ok(r.returncode == 0, f"node --check {name}: {r.stderr}")
+        else:
+            print("ПРЕДУПРЕЖДЕНИЕ: node не найден, проверка JS пропущена.")
+
+        # 16. Временные файлы не остались
+        leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
+        ok(not leftovers, f"остались временные файлы: {leftovers}")
+
+        print(f"OK: test-ui.py прошёл все проверки ({CHECKS}).")
+        return 0
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        os.environ["PATH"] = old_path
+        if old_mode is None:
+            os.environ.pop("FAKE_OPENCODE_MODE", None)
+        else:
+            os.environ["FAKE_OPENCODE_MODE"] = old_mode
+        if old_root is None:
+            os.environ.pop("AI_QUEUE_ROOT", None)
+        else:
+            os.environ["AI_QUEUE_ROOT"] = old_root
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except AssertionError as exc:
+        print(f"ОШИБКА: {exc}", file=sys.stderr)
+        sys.exit(1)

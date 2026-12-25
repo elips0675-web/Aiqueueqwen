@@ -1,0 +1,14 @@
+# Данные прогонов очереди — не отслеживаются в git
+inbox/
+done/
+failed/
+verdicts/
+prompts/
+logs/
+state.tsv
+state.tsv.*.tmp
+feed.lock
+queue-map.json
+quarantine/
+Анализ/
+__pycache__/

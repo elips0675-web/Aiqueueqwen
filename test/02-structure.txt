@@ -1,0 +1,60 @@
+# Структура снимка D:\ai-queue
+
+Срез: 25.12.2026. Ветка git: `master`.
+
+## Файлы проекта (13)
+
+| Файл | Байт | Строк | BOM | SHA-256 |
+|---|---:|---:|---|---|
+| `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
+| `README.md` | 18437 | 216 | нет | `8022eba34db5040dd9876cbeee31b5ef0f73c81688a00ed1725090a87e1f365c` |
+| `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
+| `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
+| `test-feed.ps1` | 16345 | 276 | да | `a219644e1c4b8b48c44b2104a99ad06da9985551f2c904cba39ca227207ba290` |
+| `test-ui.py` | 23438 | 408 | нет | `e80fc4d4fa066f2579d1408cb36205089ce56f3fabb8dc98c7bc0add9baaa6b1` |
+| `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
+| `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
+| `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
+| `ui.py` | 83930 | 2071 | нет | `b52175e55a7cef92bdb73109ef4b9ffe786949965ded78ce3e67b8cf215d0f26` |
+| `round.py` | 9571 | 256 | нет | `eb0c42b0942701dacb36f9a399c7234eaa1b625594e2cc01c388b326d347db35` |
+| `Что доделать.txt` | 8802 | 30 | нет | `2f80dc9bba93f89c90a5b21476765c0786a98b7e78f2c2057645b2551ff9cfef` |
+| `Что сделано.txt` | 32937 | 39 | нет | `8c77f4acda77fe9cc0e7c39f822afe11d0a28fb8a23411f0cd2fea1834063e2d` |
+
+## Служебные файлы
+
+- `tools/build-test-snapshot.py` — 22416 байт, 559 строк, BOM: нет (генератор снимка, в тела файлов не входит)
+- `test/01-context.txt` — ручная проза контекста (в структуру не входит)
+- `test/snapshot-manifest.json` — машинное описание снимка
+
+## Runtime-данные (в снимок не входят)
+
+- `inbox/` — отсутствует
+- `done/` — отсутствует
+- `failed/` — отсутствует
+- `verdicts/` — отсутствует
+- `prompts/` — отсутствует
+- `logs/` — отсутствует
+- `quarantine/` — отсутствует
+- `state.tsv` — отсутствует
+- `feed.lock` — отсутствует (очередь не запущена)
+
+## Архив разборов (Анализ/, в снимок не входит)
+
+- `Анализ/` — отсутствует
+
+## Файлы снимка `test/`
+
+- `README.md` — описание снимка, таблица файлов и порядок обновления
+- `01-context.txt` — контекст, архитектура, проверки, вопросы аудитору
+- `02-structure.txt` — этот файл
+- `03-feed.txt` — `feed.ps1` и автотест `test-feed.ps1`
+- `04-ui.txt` — `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`
+- `05-agent-config.txt` — `agent-prompt.txt`, `opencode.jsonc`
+- `06-docs.txt` — `README.md`, `Что доделать.txt`, `Что сделано.txt`, `.gitignore`
+- `ALL-IN-ONE.txt` — всё одним файлом
+- `snapshot-manifest.json` — источники, исключения, покрытие, выходы и SHA-256
+- `compact/01-context.txt` — копия контекста
+- `compact/02-code.txt` — `feed.ps1`, `test-feed.ps1`, `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`
+- `compact/03-config-docs.txt` — конфиг, промт и документация
+
+Runtime-папки и `state.tsv` в снимок не включены (только описание выше).

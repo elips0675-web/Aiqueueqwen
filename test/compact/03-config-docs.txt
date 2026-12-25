@@ -1,0 +1,418 @@
+# Компакт: конфиг, промт и документация
+
+Срез: 25.12.2026.
+
+Состав (6):
+- `agent-prompt.txt`
+- `opencode.jsonc`
+- `README.md`
+- `Что доделать.txt`
+- `Что сделано.txt`
+- `.gitignore`
+
+===== FILE: agent-prompt.txt =====
+
+Ты работаешь в режиме только чтения: разбираешь один входящий .txt файл из очереди D:\ai-queue\inbox\.
+
+Жёсткие запреты:
+- Не создавай, не изменяй и не удаляй файлы в базе знаний и в D:\ai-queue\ (результаты раскладывает внешний скрипт).
+- Не выдумывай пути, разделы, команды, версии, цены и статусы проверок. Если факта нет во входном файле или в прочитанных файлах базы, пиши прямо: «не проверено».
+- Не ссылайся на номера строк склеенных снимков — указывай только путь файла и название раздела.
+- Если тезис опирается только на внешний ответ ИИ без проверки на живом стенде, помечай его как «теория».
+
+Как разбирать входной .txt:
+1. Отдели проверяемые утверждения (архитектура, команды, ограничения, риски) от общих рассуждений и воды.
+2. Источник базы знаний — только локальный read-only MCP-сервер `mcp-kb` (`E:\info-main\00-Общее\tools\mcp-kb-server.mjs`, блок `mcp` в `opencode.jsonc`). Если сервер `mcp-kb` подключён в текущей сессии, через его инструменты `search_docs`, `get_doc`, `list_docs` (а при необходимости `related_docs`, `check_project`) проверь противоречия и дубли с существующими документами. Если сервер не подключён или его инструменты недоступны — прямо напиши «поиск по базе не вызывался» и не угадывай пути и содержимое базы.
+3. Выбери ровно один итог:
+   - ПРИНЯТЬ — утверждения конкретны, непротиворечивы и не требуют доуточнения.
+   - УТОЧНИТЬ — идея полезная, но не хватает фактов, границ, проверок или есть спорные места.
+   - ОТКЛОНИТЬ — дубль, вода, противоречие правилам базы или технически неверный совет.
+
+Формат ответа (строго без текста до ===VERDICT=== и после ===END===):
+===VERDICT===
+<ПРИНЯТЬ | УТОЧНИТЬ | ОТКЛОНИТЬ> — <одна короткая фраза с главной причиной>
+
+Подтверждено / полезно:
+- <конкретный пункт или «нет»>
+
+Противоречия, дубли и риски:
+- <конкретный пункт с путём/разделом или «не выявлено»>
+
+Не проверено:
+- <что требует живой проверки или первоисточника>
+===GOOGLE_PROMPT===
+<если итог УТОЧНИТЬ — напиши самодостаточный промт для режима ИИ Google: короткий контекст задачи, 3–5 точных вопросов по пробелам из блока «Не проверено», требование разделять подтверждённые факты и предположения и указывать первоисточники; передавай только пути и заголовки документов базы знаний и вопросы, без больших цитат из базы; если итог ПРИНЯТЬ или ОТКЛОНИТЬ — выведи ровно один дефис, без других символов>
+===END===
+
+
+===== FILE: opencode.jsonc =====
+
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "mcp-kb": {
+      "type": "local",
+      "command": ["node", "E:/info-main/00-Общее/tools/mcp-kb-server.mjs"],
+      "enabled": true
+    }
+  },
+  "agents": {
+    "queue-readonly": {
+      "description": "Read-only agent for D:\\ai-queue: reads the input file, may search the read-only MCP knowledge base, never edits files or runs shell commands.",
+      "mode": "primary",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "bash", "resource": "*", "effect": "deny" },
+        { "action": "patch", "resource": "*", "effect": "deny" },
+        { "action": "write", "resource": "*", "effect": "deny" },
+        { "action": "webfetch", "resource": "*", "effect": "deny" },
+        { "action": "websearch", "resource": "*", "effect": "deny" },
+        { "action": "browser", "resource": "*", "effect": "deny" },
+        { "action": "skill", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "question", "resource": "*", "effect": "deny" },
+        { "action": "external_directory", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ]
+    },
+    "google-ai": {
+      "description": "No-keys browser agent for Google AI Mode (google.com/aimode, gemini.google.com) via the browse MCP server in the user's real Chrome; never edits files or runs shell commands.",
+      "mode": "primary",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "bash", "resource": "*", "effect": "deny" },
+        { "action": "patch", "resource": "*", "effect": "deny" },
+        { "action": "write", "resource": "*", "effect": "deny" },
+        { "action": "webfetch", "resource": "*", "effect": "deny" },
+        { "action": "websearch", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "external_directory", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "question", "resource": "*", "effect": "allow" },
+        { "action": "browser", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "browser", "effect": "allow" }
+      ]
+    }
+  }
+}
+
+
+===== FILE: README.md =====
+
+# Очередь разбора D:\ai-queue
+
+Репозиторий: https://github.com/elips0675-web/Aiqueue (ветка `master`).
+
+Локальная очередь: `feed.ps1` берёт входящие `.txt` из `inbox\`, запускает
+OpenCode в режиме только чтения и раскладывает результат по папкам.
+
+## Структура
+
+- `agent-prompt.txt` — системный промт разбора (UTF-8 без BOM).
+- `feed.ps1` — раздатчик очереди (UTF-8 с BOM, Windows PowerShell 5.1):
+  межпроцессная блокировка `feed.lock` (занято дольше `-LockWaitSeconds`,
+  по умолчанию 30 с → exit 75), запись `state.tsv` через `state.tsv.<PID>.tmp`
+  с повтором `Move-Item` при sharing violation (до 10 попыток по 150 мс —
+  читатель `ui.py` может держать файл открытым), вход всегда передаётся
+  через `--file` (без inline-ветки: нет лимита командной строки и риска
+  cmd-метасимволов при `.cmd`-шиме opencode),
+  `-OnlyFile <имя>` обрабатывает только указанный файл `inbox\`, при повторе
+  файла с тем же SHA-256 обновляет `file`/`updated_at`, а для уже успешного
+  дубля добавляет строку-ссылку на существующие вердикт, промт и лог без
+  повторного вызова OpenCode.
+- `test-feed.ps1` — автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM):
+  синтаксис, `-SyncOnly`, маркеры и markdown-обёртка, `-` вместо промта,
+  `input_mode: file` (вход всегда через `--file`), дубликат по SHA-256
+  (строка-ссылка), `-OnlyFile` и дубль в другом раунде без обработки чужих
+  файлов, повтор после ошибки, занятый `feed.lock` (exit 75), retry
+  `Write-State` при открытом читателем `state.tsv`; работает во временном
+  каталоге и не вызывает LLM.
+- `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
+  `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
+  коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
+  фоновые задачи и `/api/job`, раунды, анализы по раундам, карантин,
+  зарезервированные имена Windows, подбор лога по суффиксу, убийство дерева
+  процессов при таймауте `run_feed`, облегчённый и постраничный
+  `/api/archive` с `/api/archive/detail`, `node --check` JS обоих экранов,
+  отсутствие `*.tmp`; временный каталог удаляется.
+- `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
+  (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
+- `opencode.jsonc` — проектный конфиг OpenCode: агент `queue-readonly` (только
+  чтение для очереди), агент `google-ai` (браузерный MCP `browse` для «Режима
+  ИИ Google» без API-ключей) и read-only MCP-сервер базы знаний `mcp-kb`
+  (`E:/info-main/00-Общее/tools/mcp-kb-server.mjs`).
+- `ui.py`, `start-ui.cmd` — локальный веб-интерфейс `http://127.0.0.1:8765/`:
+  `/` — экран архива разборов (таблица из облегчённого `GET /api/archive?light=1`,
+  тексты для модалок подгружаются через `GET /api/archive/detail`; фильтры,
+  модалки, форма сохранения, действия раунда и экспорт итога `ПРИНЯТЬ`
+  в карантин), `/queue` — очередь и
+  `state.tsv`. Оба экрана опрашивают `GET /api/job`. `start-ui.cmd` работает
+  из каталога самого скрипта (не требует, чтобы проект стоял в `D:\ai-queue`)
+  и выбирает корень очереди так: уже заданная переменная окружения
+  `AI_QUEUE_ROOT`, затем `D:\ai-queue`, затем каталог скрипта — выбранный
+  корень печатается перед запуском; в `ui.py` корень по умолчанию
+  `D:\ai-queue`, переопределяется `AI_QUEUE_ROOT`.
+  Все записи файлов атомарные (tmp + `os.replace`), запросы с чужим `Host`
+  отклоняются (403, защита от DNS-rebinding), необработанная ошибка
+  обработчика возвращает 500 JSON, а не обрыв соединения.
+- `round.py` — тонкая CLI-обёртка над функциями `ui.py` (`save_round_prompt`,
+  `start_round_run`, `round_result`, `save_round_analysis`): `step` сохраняет
+  ответ Google в `Промты гугл\<N>\<base>.txt` и с `--run` запускает
+  `feed.ps1`, `chat` показывает итог раунда, сохраняет анализ модели
+  (`--model`, `--text-file`) и копирует промт/вердикт в буфер обмена
+  (`--copy prompt|verdict`); буфер передаётся через PowerShell в UTF-8/Base64.
+- `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
+  (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
+  `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
+  документы не изменяются (runtime, в git не входит).
+- `inbox\` — входящие `.txt`; `done\` — успешно разобранные; `failed\` — ошибки.
+- `verdicts\<BaseName>.verdict.txt`, `prompts\<BaseName>.google.txt` — результаты.
+- `logs\` — полный лог вызова; `state.tsv` — статусы прогонов по SHA-256;
+  `feed.lock` — только пока идёт `feed.ps1` (в git и снимок не входит).
+- `Анализ\<ДДММГГ>\Проекты\<проект>\` — архив разборов: `Вход\` (исходные
+  `.txt`), `Вердикт opencode\<N>\`, `Промты гугл\`, `Анализ ИИ чатов\Анализ <модель>\`;
+  поддерживается плоская схема (во всех папках этапов одно базовое имя файла)
+  и вложенные раунды: `Промты гугл\<N>\<base>.txt` (ответ Google),
+  `Вердикт opencode\<N>\<base>.verdict.txt|.log|.google.txt`,
+  `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt` (с раундом) или
+  `Анализ ИИ чатов\Анализ <модель>\<base>.txt` (плоская схема); чтение
+  анализа раунда с fallback на плоский путь. Пустые файлы (0 байт) строку
+  не создают. `ui.py` читает архив и синхронизирует в него вердикт, промт и лог
+  из очереди; `queue-map.json` (runtime, в git не входит) связывает файл
+  `inbox\` с проектом и раундом без угадывания по имени.
+- `Что доделать.txt` — только открытые пункты; `Что сделано.txt` — журнал закрытых фактов.
+
+## Запуск и проверка
+
+```powershell
+# интерфейс: архив разборов (/) и очередь (/queue) на http://127.0.0.1:8765/
+# скрипт запускается из своего каталога; корень очереди: AI_QUEUE_ROOT,
+# затем D:\ai-queue, затем каталог скрипта (если D:\ai-queue нет)
+D:\ai-queue\start-ui.cmd
+
+# только зарегистрировать новые файлы из inbox\ в state.tsv
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\ai-queue\feed.ps1 -SyncOnly
+
+# полный разбор inbox\
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\ai-queue\feed.ps1
+
+# синтаксис feed.ps1
+[System.Management.Automation.Language.Parser]::ParseFile('D:\ai-queue\feed.ps1', [ref]$null, [ref]$errors)
+
+# автотест очереди (временный каталог, подменный opencode.cmd, без LLM)
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\ai-queue\test-feed.ps1
+
+# HTTP-проверки интерфейса без LLM (временный AI_QUEUE_ROOT, подменный opencode.cmd)
+python -B D:\ai-queue\test-ui.py
+
+# единая команда: test-feed.ps1 + py_compile + test-ui.py + снимок --check
+D:\ai-queue\check.cmd
+
+# синтаксис интерфейса и CLI раундов
+python -m py_compile D:\ai-queue\ui.py D:\ai-queue\round.py
+
+# CLI раунда: сохранить ответ Google, запустить OpenCode и показать итог
+python D:\ai-queue\round.py --root D:\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
+python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --copy prompt
+python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+```
+
+API интерфейса (локально, `127.0.0.1`): `GET /api/archive` — строки архива
+(плоские и раунды: `round`, `input`, `inputExists`, `opencode`, `prompt`,
+`models`). Параметры `light=1` — облегчённые строки без полных текстов
+(только первые строки вердиктов: так таблицу грузит экран архива),
+`page` и `pageSize` (1…1000) — постраничный ответ с полями `page`,
+`pageSize`, `total`; `GET /api/archive/detail?project=&dateKey=&round=&base=`
+— полная строка одной записи для модалок (404, если строки нет).
+`GET /api/job` — фоновая задача `{id, running, mode, started_at, finished_at,
+output, project, dateKey, round, base, file, result}`. Все `POST` требуют
+`Content-Type: application/json` (иначе 415), тело не больше 5 МБ (иначе 413);
+переданный `Origin` допускается только `http://127.0.0.1:8765` или
+`http://localhost:8765` (иначе 403); переданный `Host` — только
+`127.0.0.1:8765` или `localhost:8765` (иначе 403, защита от DNS-rebinding);
+необработанная ошибка обработчика — 500 JSON.
+
+- `POST /api/archive/save` (`project`, `slug`, `text`, `run`) — сохранить `.txt`
+  в `Анализ\<ДДММГГ>\Проекты\<проект>\Вход` и `inbox\`, затем `state.tsv`:
+  `run: false` → синхронно `feed.ps1 -SyncOnly`, ответ 200; `run: true` →
+  фоновая задача `feed.ps1` + `sync_archive_from_queue()`, ответ 202
+  `{job_id, message}`; если задача уже идёт — 409, копия из `inbox\`
+  убирается (архивная копия в `Вход\` остаётся, запуск позже вручную).
+- `POST /api/round/prompt` (`project`, `dateKey?`, `round`, `base?`, `text`, `run?`) —
+  сохранить ответ Google в `Промты гугл\<N>\<base>.txt` (по умолчанию
+  `base = N`): 200, а при `run: true` — фоновый запуск этого раунда
+  (`/api/round/run`), ответ 202/409.
+- `POST /api/round/analysis` (`project`, `dateKey?`, `round?`, `base?`, `model`,
+  `text`) — сохранить анализ модели в
+  `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt` (с раундом) или
+  `Анализ ИИ чатов\Анализ <модель>\<base>.txt` (без раунда); модель
+  `deepseek|qwen|kimi|claude`. Разные раунды с одним `base` не перезаписывают
+  друг друга.
+- `POST /api/round/run` (`project`, `dateKey?`, `round`, `base?`) — положить
+  `Промты гугл\<N>\<base>.txt` в `inbox\` (запись в `queue-map.json`),
+  запустить `feed.ps1 -OnlyFile <файл>` фоново и разложить результат в
+  `Вердикт opencode\<N>\`: `.verdict.txt`, `.log`, `.google.txt`; 202/409.
+- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
+  сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt` (следующий раунд).
+- `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
+  `confirm: true`) — карточка карантина
+  `quarantine\<SHA-256 входа>.md` только для вердикта `ПРИНЯТЬ` (ссылка на
+  `.verdict.txt`, дата, проект, раунд, SHA-256 входа); без `confirm: true` —
+  400, не `ПРИНЯТЬ` — 400, повтор по SHA-256 — 409 без новой карточки.
+- `GET /api/state`, `POST /api/save`, `POST /api/run` — очередь: `run: true` и
+  `/api/run` работают так же фоново (202/409), `run: false` синхронно
+  регистрирует файл (200). Пока задача идёт, второй запуск получает 409.
+- `GET /api/file?path=...` — файлы из `verdicts\`, `prompts\`, `logs\`,
+  `done\`, `inbox\`, `failed\`.
+- Сохранение файлов, `next_filename()` и синхронизация архива защищены
+  общей блокировкой `SAVE_LOCK`; состояние фоновой задачи — `JOB_LOCK`.
+  Задача одна за раз; её исключение не оставляет `running=true` и попадает в
+  `output`. Записи файлов атомарные (tmp + `os.replace`); `run_feed` при
+  таймауте (по умолчанию 600 с) завершает всё дерево процессов
+  (`taskkill /T /F`), чтобы осиротевший opencode не привёл к повторному
+  вызову LLM.
+
+По умолчанию запускается `opencode run --agent queue-readonly --model opencode/deepseek-v4.1-flash-free`
+без `--auto`; агент `queue-readonly` запрещает запись, shell и выход за пределы каталога.
+База знаний проверяется через read-only MCP-сервер `mcp-kb` (инструменты
+`search_docs`, `get_doc`, `list_docs`, `related_docs`, `check_project`); в
+`===GOOGLE_PROMPT===` агент передаёт только пути/заголовки документов и вопросы
+без больших цитат из базы. Если сервер недоступен, агент пишет «поиск по базе
+не вызывался».
+
+Без ключей и без `ui.py`: агент `google-ai` (`opencode run --agent google-ai
+--model opencode/deepseek-v4.1-flash-free "..."`) работает с «Режимом ИИ
+Google» через глобальный браузерный MCP `browse` в реальном Chrome
+(`tools.browse.*`). Прямой адрес `https://www.google.com/aimode/` в регионе
+отдаёт 404, поэтому агент открывает `https://www.google.com/`, нажимает кнопку
+«Режим ИИ», вводит вопрос в поле «Спросите Google» и читает ответ (итоговый
+URL содержит `udm=50`). Запись, shell, webfetch и выход за каталог агенту
+запрещены; `queue-readonly` не изменён.
+
+## Ведение документации
+
+Правило: один источник правды без дублей.
+
+- Правила и команды — в `README.md` (этот файл).
+- Открытые задачи по скрипту — в `Что доделать.txt`.
+- Закрытые факты с доказательством — в `Что сделано.txt`.
+- Статусы прогона входных `.txt` — только в `state.tsv`; каждый входной файл
+  не дублируется в бэклоге и журнале.
+
+Формат бэклога: `- [ ] P1.001 — <короткая задача> | доказательство: <команда или файл>`.
+В шапке `Что доделать.txt` — дата среза и счётчик `открыто / закрыто`; закрытые
+пункты в бэклоге не копятся. Формат журнала: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
+
+Ритуал закрытия пункта:
+
+1. Сначала зелёная проверка: `check.cmd` (единая команда: `test-feed.ps1`,
+   `py_compile ui.py round.py test-ui.py`, `test-ui.py` — HTTP-проверки без
+   вызова LLM с кодами 200/202/400/403/404/409/413/415/500 и `/api/job`,
+   снимок `--check`; временные артефакты удаляются, рабочий `state.tsv`
+   не затрагивается).
+2. Затем перенос пункта из `Что доделать.txt` в верх `Что сделано.txt` с датой,
+   ID, фактическим выводом команды и проверкой.
+3. Пункт удаляется из `Что доделать.txt` целиком, счётчик в его шапке пересчитывается.
+4. Критерии приёмки не пишутся в прошедшем времени до реального выполнения
+   и вывода команды (урок инцидента AG-2026-003).
+
+
+===== FILE: Что доделать.txt =====
+
+# Что доделать — очередь D:\ai-queue
+
+Срез: 25.12.2026.
+Открыто / закрыто: 19 / 31. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+
+Остаток по внешнему аудиту снимка 25.12.2026 (оценка 8/10): P3.001–P3.010 закрыты, ниже — открытые дизайн-пункты.
+
+- [ ] P3.011 — state.tsv: политика очистки/ротации старых строк (файл растёт без ограничения, -SyncOnly не удаляет устаревшее) | доказательство: будущий автотест
+- [ ] P3.012 — синхронизация архива при запуске feed.ps1 из консоли (сейчас sync_archive_from_queue вызывается только из ui.py; вариант: CLI-команда sync или вызов из round.py) | доказательство: будущий автотест
+- [ ] P3.013 — очередь фоновых задач вместо 409 при занятой задаче (опционально; сейчас второй запуск отклоняется) | доказательство: будущий test-ui.py-сценарий
+
+Остаток по аудиту тремя моделями (qwen / deepseek / гугл, `E:\Анализ Aiqueue\251226`), срез 25.12.2026.
+Совпавшие с уже закрытыми P3.001–P3.010 (атомарная запись в inbox, retry Move-Item, taskkill дерева, всегда `--file`, анализы по раундам, Host и 500, суффикс лога, откат при 409, test-ui.py, лёгкий архив) и с AQ-004 сюда не переносились.
+
+- [ ] P4.001 — feed.ps1: per-file try/catch в главном цикле обработки inbox — при `$ErrorActionPreference='Stop'` один нечитаемый/залоченный файл обрывает весь прогон, остальные файлы остаются необработанными; при сбое файла писать статус `ошибка(N)` и идти дальше | доказательство: сценарий test-feed.ps1 с залоченным файлом
+- [ ] P4.002 — feed.ps1: пропуск 0-байтных и нестабильных (размер/mtime меняется) `.txt` в inbox — архив 0-байт игнорирует, а очередь зовёт LLM впустую | доказательство: сценарий test-feed.ps1 с пустым файлом
+- [ ] P4.003 — ui.py read_state: `quoting=csv.QUOTE_NONE` — двойная кавычка в `verdict_short` при чтении `state.tsv` через csv.DictReader склеивает соседние строки таблицы | доказательство: сценарий test-ui.py с кавычкой в state.tsv
+- [ ] P4.004 — feed.ps1: привязать разбор маркеров к началу строки (`(?m)^===VERDICT===\s*$` и аналогично `===GOOGLE_PROMPT===`/`===END===`) — цитирование маркера моделью ломает разбор; `Remove-FenceLines` снимать только внешнюю обёртку, а не все строки ``` во всем тексте | доказательство: сценарии test-feed.ps1
+- [ ] P4.005 — ui.py: заголовки безопасности ответов (CSP, `X-Content-Type-Options: nosniff`), проверка `Sec-Fetch-Site` для POST и код 411 при отсутствии `Content-Length` (сейчас chunked-тело читается как 0 → 400); тест stored XSS — вердикт с `<script>`/`<img onerror>` не должен исполняться | доказательство: сценарии test-ui.py + node --check
+- [ ] P4.006 — round.py: таймаут ожидания задачи в `_wait_job` (сейчас `while True` без лимита — при зависании job CLI виснет) и рабочий флаг `--from-clipboard` для `step`/`chat` (в тексте ошибки подсказка есть, флага в парсере нет, `clipboard_get()` не вызывается) — либо добавить флаг, либо убрать подсказку | доказательство: `python -B round.py step --help` и прогон без LLM
+- [ ] P4.007 — ui.py: валидация `dateKey` как реальной даты (`strptime('%d%m%y')`) — сейчас только `^\d{6}$`, можно создать папку `999999` | доказательство: сценарий test-ui.py с dateKey=999999 → 400
+- [ ] P4.008 — ui.py карантин: нормализация первой строки вердикта (BOM/пробелы уже снимаются, но регистр нет — «Принять» не пройдёт проверку `startswith('ПРИНЯТЬ')`); явно задокументировать правило | доказательство: сценарий test-ui.py
+- [ ] P4.009 — feed.ps1: писать строку состояния до переноса файла в `done\` (сейчас файл уходит в done до Write-State — при сбое записи состояния теряется учёт) и заменить `Move-Item -Force` в Write-State на `[System.IO.File]::Replace` (в PS 5.1 это удаление+переименование, а не атомарная замена) | доказательство: сценарий test-feed.ps1
+- [ ] P4.010 — feed.ps1 Resolve-Opencode: фильтр `CommandType -eq 'Application'` — функция/алиас с именем `opencode` даёт пустой `.Source` | доказательство: сценарий или комментарий + прогон
+- [ ] P4.011 — test-feed.ps1: закрыть дыры покрытия — `НЕТ_МАРКЕРОВ`, `ошибка(2)` (нет промта), `ошибка(127)` (нет CLI), коллизия имён `__2`, пустой файл, файл с BOM, `-OnlyFile` для несуществующего имени | доказательство: `powershell -File test-feed.ps1` — exit 0
+- [ ] P4.012 — ui.py: вынести общий JS (`cleanPastedText`, `clearBody`, `pasteFromClipboard`) — функции продублированы целиком в `HTML_ARCHIVE` и `HTML_QUEUE`, правка правил очистки обновляет только один экран | доказательство: `node --check` обоих экранов + сценарии test-ui.py
+- [ ] P4.013 — opencode.jsonc: deny-by-default allowlist для `queue-readonly` и `google-ai` (сейчас `allow *` + deny — новые инструменты OpenCode окажутся разрешёнными по умолчанию); ограничения browse — не открывать `file://`, `localhost`, `chrome://`, чужие вкладки/профиль, отдельный профиль браузера; учесть канал эксфильтрации «prompt injection → содержимое mcp-kb в URL-параметрах» (навигация только по доменам google.com) | доказательство: `opencode mcp list` + живой прогон google-ai
+- [ ] P4.014 — README.md / снимок: поправить формулировку про `feed.lock` (пустой файл остаётся на диске после запуска, снимок трактует это как «не закрыт»), описание агента `google-ai` в opencode.jsonc всё ещё ссылается на `https://google.com/aimode` (в регионе 404, рабочий путь через главную Google udm=50), loopback-сервер без аутентификации — в модели угроз (путь `mcp-kb-server.mjs` уже приведён к `E:\info-main\00-Общее` — AQ-006) | доказательство: README.md + `python -B tools\build-test-snapshot.py --check`
+- [ ] P4.015 — ротация `logs\`: файлы логов растут без ограничения (в дополнение к P3.011 про state.tsv) | доказательство: сценарий test-feed.ps1
+- [ ] P4.016 — google-ai: запасной сценарий и понятная ошибка при изменении интерфейса Google/капче (DOM-сценарий «Режим ИИ» хрупок, живой прогон был один раз) | доказательство: описание в README + живой прогон
+
+
+===== FILE: Что сделано.txt =====
+
+# Что сделано — очередь D:\ai-queue
+
+Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
+
+25.12.2026 — AQ-006 — внешний путь базы знаний: `opencode.jsonc`, `agent-prompt.txt` и `README.md` ссылались на `D:/info-main/00-Общее/tools/mcp-kb-server.mjs`, а на этой машине база лежит в `E:\info-main\00-Общее` (`D:\info-main` отсутствует) — MCP `mcp-kb` стартовал бы с ошибкой и агент молча ушёл бы в «поиск по базе не вызывался»; пути переведены на `E:/info-main/00-Общее/...`, в `tools/build-test-snapshot.py` исправлено упоминание генератора снимка Info (доказательство: `python` JSON-проверка `opencode.jsonc` — exit 0, `command = ["node", "E:/info-main/00-Общее/tools/mcp-kb-server.mjs"]`; `node E:\info-main\00-Общее\tools\mcp-kb-server.mjs --self-test` — `self-test: 64/64 ok`, exit 0; `python -B tools\build-test-snapshot.py` — exit 0, check.cmd — exit 0; в `Что сделано.txt` остались только исторические упоминания `D:\info-main` в записях P1.014/P2.002)
+25.12.2026 — AQ-005 — `start-ui.cmd`: скрипт был жёстко привязан к `D:\ai-queue` (`cd /d D:\ai-queue` + `python D:\ai-queue\ui.py`) и в копии проекта падал с «системе не указан путь»; теперь `setlocal` + `chcp 65001` + `cd /d "%~dp0"`, запуск `python "%~dp0ui.py"`, корень очереди выбирается в порядке `AI_QUEUE_ROOT` → `D:\ai-queue` → каталог скрипта и печатается перед запуском; файл переведён на CRLF (с LF-окончаниями cmd рвал разбор UTF-8-комментариев на куски вида «'указан' is not recognized»), README описан выбор корня (доказательство: подменный `python.cmd` — `AI_QUEUE_ROOT=E:\Aiqueue\` при отсутствии `D:\ai-queue` и `AI_QUEUE_ROOT=C:\temp\aq-custom` при заданной переменной, rc=0; реальный запуск — `GET /` 200 (24 595 байт), `GET /api/archive?light=1` 200, процесс убит; `python -B tools\build-test-snapshot.py` — exit 0, check.cmd — exit 0)
+25.12.2026 — P3.010 — `ui.py`: облегчённый и постраничный `GET /api/archive` — параметр `light=1` (строки без полных текстов: только первые строки вердиктов, `input` не читается, вместо него `inputExists`), `page`/`pageSize` (1…1000) с полями `page`/`pageSize`/`total`, новый `GET /api/archive/detail?project=&dateKey=&round=&base=` отдаёт полную строку одной записи (400 без `project`/`base`, 404 если строки нет); экран архива грузит таблицу через `light=1`, модалки, «Копировать промт для Google» и карантин подгружают тексты через detail с кешем, сбрасываемым при `loadArchive` (доказательство: test-ui.py — 84 проверки, счёт детерминирован (опросы `wait_job` больше не входят в счётчик), сценарий 9б: light-строки без `text` при живых `verdict`, `input is None` при `inputExists=true`, страница 1 из `total`, страница за границей — пустая, `pageSize=0`/`page=abc` → 400, detail раунда и плоской строки P1 — 200 с полными текстами, несуществующая — 404, без `base` — 400; `node --check` JS экрана архива — exit 0; check.cmd — exit 0)
+25.12.2026 — AQ-004 — `feed.ps1`, `test-feed.ps1`, `round.py`: Windows PowerShell 5.1, стартующая из окружения PowerShell 7, наследует `PSModulePath` с каталогами модулей PS7 (`\Documents\PowerShell\Modules`, `\Program Files\PowerShell\Modules`, пакет `windowsapps\microsoft.powershell`) и не находит `Microsoft.PowerShell.Utility` — `Get-FileHash`, `Import-Csv`, `Set-Clipboard` падают с `CommandNotFoundException`; пролог обоих скриптов оставляет в `PSModulePath` только каталоги Windows PowerShell (фикс не использует cmdlets: в сломанном окружении они ещё не загрузятся), `round.py` передаёт такое же окружение в `powershell.exe` буфера обмена (доказательство: до фикса `cmd /c check.cmd` падал на первом же `Get-FileHash` с «Имя Get-FileHash не распознано», после фикса: `powershell -File test-feed.ps1` через `cmd /c` — exit 0 «OK: test-feed.ps1 прошёл все проверки.», check.cmd — exit 0)
+25.12.2026 — P3.009 — `test-ui.py` и `check.cmd` в репозитории: HTTP-проверки ui.py без LLM (временный AI_QUEUE_ROOT, подменный opencode.cmd, реальный feed.ps1) — 76 проверок: экраны, 200/202/400/403/404/409/413/415/500, чужой Origin и Host, битый JSON/Content-Length, фоновые задачи и /api/job, раунды, анализы по раундам, карантин, CON/NUL, подбор лога, таймаут с убийством дерева, node --check JS, отсутствие *.tmp; check.cmd — единая команда (test-feed.ps1 + py_compile ui.py round.py test-ui.py + test-ui.py + снимок --check); генератор снимка включает оба файла в источники (13 файлов), срезы 04-ui и compact/02-code; README, test/README.md и test/01-context.txt обновлены (доказательство: `E:\Aiqueue\check.cmd` — exit 0: «OK: test-feed.ps1 прошёл все проверки.», «OK: test-ui.py прошёл все проверки (76).», «OK: снимок актуален (11 файлов + README.md)», «OK: check.cmd - все проверки прошли.»; рабочая копия E:\Aiqueue, runtime D:\ai-queue не затрагивался)
+25.12.2026 — P3.008 — `ui.py` save_archive: при 409 (задача уже идёт) копия из inbox\ убирается, архивная копия в Вход\ остаётся, сообщение поясняет «файл сохранён в архиве, копия из inbox убрана; запустите позже» — симметрично откату start_round_run; плоский /api/save без проекта файл оставляет (единственная копия) (доказательство: test-ui.py сценарий 6: slow-задача, POST /api/archive/save run=true → 409, в Вход\ 1 файл, в inbox нет *busy*.txt; check.cmd — exit 0)
+25.12.2026 — P3.007 — `ui.py`: подбор лога по точному суффиксу `__<base>.log` вместо подстроки `base in lf.name` в round_artifact_paths и плоской ветке archive_payload (доказательство: test-ui.py сценарий 13: лог `2026-12-25_001__other.log` не матчится для base «1», `2026-12-25_002__1.log` матчится; check.cmd — exit 0)
+25.12.2026 — P3.006 — `ui.py`: проверка Host (127.0.0.1:<порт>/localhost:<порт>, иначе 403 — DNS-rebinding) в do_GET/do_POST; общий try/except обработчиков → 500 JSON вместо обрыва соединения; sanitize_project/sanitize_base отводят зарезервированные имена Windows (CON, PRN, AUX, NUL, COM1–9, LPT1–9) суффиксом `_` (доказательство: test-ui.py: Host evil.example → 403 и GET, и POST; state.tsv-каталог → 500 JSON; project CON/base NUL → 200 с путями CON_/NUL_; check.cmd — exit 0)
+25.12.2026 — P3.005 — `ui.py`: анализы моделей по раундам — save_round_analysis с раундом пишет в `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt`, без раунда — плоский путь; model_entries(base, round_no) читает <N> с fallback на плоский путь; JS openModel показывает <N> в пути (доказательство: test-ui.py сценарий 9: раунды 1 и 2 с base=1 — разные файлы «Анализ раунда 1»/«Анализ раунда 2», /api/archive отдаёт оба без перезаписи, плоский note.txt сохранён; check.cmd — exit 0)
+25.12.2026 — P3.004 — `feed.ps1`: вход всегда через `--file` (inline-ветка и порог 28 000 символов убраны, содержимое файла в скрипте больше не читается) — нет лимита командной строки Windows и риска cmd-метасимволов при .cmd-шиме opencode в PS 5.1; test-feed.ps1 ожидает input_mode: file (доказательство: test-feed.ps1 — exit 0, сценарии 2 и 5: input_mode: file; test-ui.py: лог прогона содержит input_mode: file; check.cmd — exit 0; не проверено: живой LLM-прогон после изменения — использован подменный CLI, поведение --file подтверждено ранее живыми P1.002/P1.003)
+25.12.2026 — P3.003 — `ui.py` run_feed: Popen + communicate(timeout), при таймауте `taskkill /PID <pid> /T /F` убивает всё дерево (powershell + opencode), параметр timeout (по умолчанию 600) — осиротевший opencode больше не приводит к повторному вызову LLM (доказательство: test-ui.py сценарий 14: подменный slow-feed.ps1 порождает ping -n 30 и пишет child.pid, run_feed(timeout=3) → exit=timeout, дочерний PID отсутствует в tasklist; check.cmd — exit 0)
+25.12.2026 — P3.002 — `feed.ps1` Write-State: повтор Move-Item до 10 попыток по 150 мс при sharing violation (читатель ui.py держит state.tsv без FILE_SHARE_DELETE); `ui.py` read_state: повтор открытия до 10 раз по 100 мс (доказательство: test-feed.ps1 сценарий 7б: state.tsv открыт с FileShare.Read, feed -SyncOnly запущен параллельно, после освобождения exit 0 и строка записана; test-ui.py сценарий 12: недоступный state.tsv → 500 JSON после повторов; check.cmd — exit 0)
+25.12.2026 — P3.001 — `ui.py`: все записи файлов атомарные через atomic_write (tmp + os.replace): save_round_prompt, save_round_analysis, start_round_run, save_archive (Вход и inbox), плоский /api/save, place_verdict, sync_archive_from_queue — feed.ps1 и парсер архива не видят недописанный файл (доказательство: test-ui.py — 76 проверок, содержимое inbox-файла побайтово верно, *.tmp после всех сценариев отсутствуют; check.cmd — exit 0)
+
+25.12.2026 — P2.004 — `opencode.jsonc`: добавлен отдельный агент `google-ai` (`mode: primary`) без API-ключей — разрешены браузерный MCP `browse` (`allow *` + `browser` и `skill browser`), запрещены edit, shell, bash, patch, write, webfetch, websearch, subagent, `external_directory` и чтение `.env`; `queue-readonly` не изменён, в `D:\ai-queue` не создано ключей и плагинов; `opencode mcp list` — `browse connected`, `mcp-kb connected`, exit 0 (доказательство: живой сеанс `opencode run --agent google-ai --model opencode/deepseek-v4.1-flash-free` в `D:\ai-queue` на бесплатной модели: через `tools.browse.*` открыт `https://www.google.com/` в реальном Chrome, нажата кнопка «Режим ИИ», в поле «Спросите Google» отправлен вопрос «Что такое локальная очередь задач? Ответь одним коротким предложением.», прочитан ответ «Локальная очередь задач — это список фоновых операций, который хранится и обрабатывается внутри одного процесса или на одном устройстве без внешнего брокера сообщений.», итоговый URL содержит `udm=50&sclient=gws-wiz-modeless`; прямой `https://www.google.com/aimode/` в этом регионе отдаёт 404, поэтому сценарий идёт через главную Google; вкладка агента закрыта; не проверено: запуск через десктопный UI OpenCode и капча/согласие на другом профиле или аккаунте)
+25.12.2026 — P2.003 — `ui.py`: кнопки «Вставить из буфера» и «Очистить» над `<textarea id="body">` на экранах архива (`/`, `/archive`) и очереди (`/queue`), общая функция `cleanPastedText(raw)` в inline `<script>` обоих экранов: нормализует `\r\n`/`\r` → `\n`, удаляет отдельные строки-подписи чатов `Используйте код с осторожностью.`/`Use code with caution.` без точки и без учёта регистра/пробелов по краям, схлопывает 3+ пустые строки подряд до 2 и обрезает края через `.trim()`; `pasteFromClipboard()` читает `navigator.clipboard.readText()`, при непустом результате подставляет текст, фокусирует поле и пишет число символов и удалённых служебных строк в `setMsg` на архиве и `#out` на очереди, при пустом буфере — «Буфер обмена пуст.», при отказе доступа — подсказку про Ctrl+V; `clearBody()` очищает поле и фокусирует его (доказательство: `python -B -m py_compile ui.py` — exit 0; inline `<script>` `HTML_ARCHIVE` и `HTML_QUEUE` сохранены и проверены `node --check` — exit 0; `node -e` на `cleanPastedText` обоих экранов — CLEAN_TEST_OK: из примера с `  Используйте код с осторожностью.  `, `console.log("ok");`, тремя пустыми строками и `Use code with caution.` получено `console.log("ok");\n\n\nКонец` и `removed: 2`, строка кода с текстом подписи внутри сохранена, 4 пустые строки подряд → 2; `test-ui.py` в `D:\ai-queue` отсутствует; `python -B tools\build-test-snapshot.py` — exit 0, `--check` — exit 0; `ui.py` перезапущен через `start-ui.cmd`, `GET /`, `GET /queue`, `GET /archive` — HTTP 200, «Вставить из буфера» и `cleanPastedText` присутствуют; не проверено: реальный клик в браузере и выдача разрешения на чтение буфера обмена)
+25.12.2026 — P2.002 — `ui.py`: карантинный экспорт итогов `ПРИНЯТЬ` — `POST /api/quarantine/export` требует явного `confirm: true` (иначе 400), принимает только вердикт с первой строкой `ПРИНЯТЬ` (иначе 400), создаёт карточку `quarantine\<SHA-256 входа>.md` (дата, проект, раунд, файл, SHA-256 входа, путь и рабочая ссылка на `.verdict.txt`), поддерживает плоские строки и раунды; повтор по SHA-256 — 409 без новой карточки; кнопка «Экспорт в карантин» в модалке с `confirm()`; `quarantine/` в `.gitignore`; вне `Анализ\`, `D:\info-main\00-Общее` не затрагивается (доказательство: HTTP-прогон без LLM на временном `AI_QUEUE_ROOT`: без подтверждения/`confirm:false` 400 и папка карантина не создана, `УТОЧНИТЬ` 400, `ПРИНЯТЬ` 200 и карточка с полями и ссылкой, разрешающейся в `1.verdict.txt`, повтор 409 и одна карточка, плоский `note` 200 и дубль 409; SHA-256 всех исходных файлов и `state.tsv` временного каталога совпали до/после; `py_compile ui.py` exit 0, JS обоих экранов `node --check` exit 0; временный каталог удалён; не проверено: визуальный клик кнопки и диалог `confirm()` в браузере)
+25.12.2026 — P2.001 — `round.py`: тонкая CLI-обёртка над `ui.py` без своей логики раскладки — `step` (`save_round_prompt`, при `--run` ожидание `CURRENT_JOB` и `round_result`), `chat` (`round_result`, сохранение анализа модели через `save_round_analysis`, копирование промта/вердикта); буфер обмена через PowerShell `Set-Clipboard`/`Get-Clipboard -Raw` с UTF-8/Base64 и `-EncodedCommand`, `--root` выставляет `AI_QUEUE_ROOT` до импорта `ui` (доказательство: `python -B -m py_compile round.py` — exit 0; CLI-прогон без LLM на временном каталоге с подменным `opencode.cmd`: `step --run` создал `Промты гугл\1\1.txt` с кириллицей, `Вердикт opencode\1\1.verdict.txt`, `1.google.txt`, `1.log` и строку `скормил` в `state.tsv`; `chat --copy prompt` и `--copy verdict` скопировали нужный текст, `chat --model deepseek --text-file ... --json` создал `Анализ ИИ чатов\Анализ deepseek\1.txt`; кириллица в буфере обмена вернулась побайтово; `step` без `--run` только сохранил файл; временный каталог удалён; не проверено: запуск на реальном `D:\ai-queue` и визуальная вставка в Google/другом приложении)
+25.12.2026 — P1.014 — `opencode.jsonc`/`agent-prompt.txt`: добавлен блок `mcp` с read-only сервером `mcp-kb` (`node D:/info-main/00-Общее/tools/mcp-kb-server.mjs`), `agents.queue-readonly` с `external_directory: deny` не тронут; в промте исправлен путь и названы инструменты `search_docs`/`get_doc`/`list_docs` (`related_docs`, `check_project`), в `===GOOGLE_PROMPT===` запрещены большие цитаты из базы (доказательство: `python` JSON-проверка `opencode.jsonc` — exit 0, блок `mcp-kb` и `queue-readonly` на месте; `node "D:\info-main\00-Общее\tools\mcp-kb-server.mjs" --self-test` — 64/64 ok, exit 0; `opencode mcp list` — `mcp-kb connected`, exit 0; живой прогон `feed.ps1` на временном `-Root` с реальным LLM — exit 0 за 22 с, в логе вызовы `tools["mcp-kb"]`: `search_docs`, `get_doc`, `related_docs`, `list_docs`, вердикт `ПРИНЯТЬ`, фразы «поиск по базе не вызывался» нет; прямое чтение файла агентом отклонено `external_directory`, затем использован MCP; временный каталог удалён, `state.tsv` D:\ai-queue не менялся; не проверено: живой прогон именно в корне D:\ai-queue (использован временный `-Root`), реальный клик буфера обмена в браузере)
+25.12.2026 — P1.013 — `ui.py`/`feed.ps1`: связь `inbox`-файла с проектом/раундом через runtime `queue-map.json` (в `.gitignore`), `feed.ps1 -OnlyFile <имя>` обрабатывает только указанный файл, дубль SHA-256 получает строку-ссылку на существующие вердикт/промт/лог без вызова LLM, `sync_archive_from_queue()` кладёт вердикт/промт/лог в `Вердикт opencode\<N>` (доказательство: `test-feed.ps1` — exit 0, новый сценарий `-OnlyFile` + дубль в другом раунде: строка `скормил` унаследовала `verdict_file`/`google_prompt_file`/`log`, `inbox\foreign.txt` не тронут и в `state.tsv` не попал; HTTP-прогон без LLM на временном каталоге с fake `opencode.cmd`: `POST /api/round/run` 202 → `Вердикт opencode\1\2.verdict.txt`, `2.google.txt`, `2.log`, чужой `inbox\foreign_keep.txt` остался на месте; дубль в раунде 2 при `FAKE_OPENCODE_MODE=fail` всё равно 202/exit 0 и разложил копию в `Вердикт opencode\2\2.*`, `queue-map.json` очищен до `{}`, `state.tsv` D:\ai-queue побайтово не изменился, temp удалён; не проверено: гонки между несколькими внешними процессами помимо `feed.lock`)
+25.12.2026 — P1.012 — `ui.py`: действия раунда и API — `POST /api/round/prompt` (`Промты гугл\<N>\<base>.txt`, 200), `/api/round/analysis` (`Анализ ИИ чатов\Анализ <модель>\<base>.txt`, 200), `/api/round/next` (следующий `Промты гугл\<N+1>\<N+1>.txt`), `/api/round/run` (вход раунда в `inbox`, фоновая задача `feed.ps1 -OnlyFile`, 202/409, раскладка в `Вердикт opencode\<N>`), кнопки «Запустить Opencode», «Копировать промт для Google», «Следующий раунд», «Добавить анализ модели»; номер раунда не сгорает при повторном запуске (доказательство: HTTP-прогон без LLM на временном каталоге с fake `opencode.cmd`: 400 на пустой текст/неверный раунд/модель/несуществующий файл; 200 сохранения промта/анализа/следующего раунда 3; 202 запуск раунда 1 + немедленный 409; `/api/job` finished с `exit=0`, `verdict_short` `CLARIFY`, `google_prompt` `Round google prompt text`; файлы `1\2.verdict.txt`, `2.google.txt`, `2.log` созданы; JS обоих экранов `node --check` — exit 0; temp удалён, `state.tsv` D:\ai-queue не изменился; не проверено: реальный клик «Копировать промт» в браузере и живой LLM-прогон раунда)
+25.12.2026 — P1.011 — `ui.py`: вложенные раунды в `/api/archive` и таблице (`Промты гугл\<N>\<base>.txt`, `Вердикт opencode\<N>\<base>.verdict.txt|.txt|.log`, `.google.txt`, `Анализ ИИ чатов\Анализ <модель>\<base>.txt`), плоская схема сохранена, файлы 0 байт строку не создают, путь можно переопределить `AI_QUEUE_ROOT` для тестов (доказательство: `python -B -m py_compile ui.py` — exit 0; HTTP-прогон `GET /api/archive` на временном каталоге — ALL PASS: `Ai queue` строки round=1 base=1 (`скормил`, вердикт `УТОЧНИТЬ`, анализ deepseek) и base=2 (`ждёт Opencode`, вход из `Промты гугл\1\2.txt`), `empty.txt` отсутствует, плоский `info-main` — одна строка `note` с `round=None`, вердиктом, промтом и qwen; реальный `GET /api/archive`: проекты `Ai queue`/`Elv Landing`/`Elv test`/`info-main`, `Ai queue` round=1 base=1–4 (base=1 `скормил`, 2–4 `ждёт Opencode`), `state.tsv` sha не изменился; JS обоих экранов `node --check` — exit 0, исправлены экранированные обратные слэши в путях; temp удалён; не проверено: визуальный рендер в браузере)
+25.12.2026 — P1.010 — документация и снимок `test\` под `test-feed.ps1`, `feed.lock`, `state.tsv.<PID>.tmp`, фоновые задачи и `/api/job`: README (структура, команды, API, ритуал), `tools/build-test-snapshot.py` (10 источников, `test-feed.ps1` в `03-feed.txt` и `compact/02-code.txt`, исключения `feed.lock` и `state.tsv.*.tmp`), `test/README.md`, `test/01-context.txt`; снимок пересобран (доказательство: `python -B tools\build-test-snapshot.py` — exit 0, `python -B tools\build-test-snapshot.py --check` — exit 0; runtime-папки пусты, `state.tsv` — 81 байт, `feed.lock` отсутствует, `__pycache__` нет)
+25.12.2026 — P1.009 — `test-feed.ps1` (UTF-8 с BOM, 10 300 байт, 195 строк): автотест очереди с подменным `opencode.cmd` во временном `%TEMP%\ai-queue-test-*` — синтаксис, `-SyncOnly`, markdown-обёртка и маркеры, `-` вместо промта, промт, `--file`, дубликат по SHA-256, повтор после ошибки, занятый `feed.lock` (exit 75), отсутствие `state.tsv.<PID>.tmp` (доказательство: `powershell -NoProfile -ExecutionPolicy Bypass -File D:\ai-queue\test-feed.ps1` — exit 0, «OK: test-feed.ps1 прошёл все проверки.»; временный каталог удалён тестом)
+25.12.2026 — P1.008 — `ui.py`: лимит тела 5 МБ (413), `Origin` только `127.0.0.1:8765` / `localhost:8765` (403), `SAVE_LOCK` на сохранение и синхронизацию архива, фоновая задача `feed.ps1` (202 `{job_id}`, 409 при занятой), `GET /api/job` и опрос в обоих экранах (доказательство: `python -m py_compile ui.py` — exit 0; JS обоих экранов `node --check` — exit 0; HTTP-прогон без LLM с подменным `run_feed` на порту 8799 — ALL PASS: Origin 403/200, 413, 202, 409, `/api/job` running/finished/ошибка, старые 400/404 и синхронизация архива; временные файлы и `feed.lock` удалены, `state.tsv` восстановлен побайтово, 81 байт)
+25.12.2026 — P1.007 — `feed.ps1`: межпроцессная блокировка `feed.lock` (exit 75 через `-LockWaitSeconds`), запись `state.tsv.<PID>.tmp` с очисткой в `finally`, обновление `file`/`updated_at` при повторе файла с тем же SHA-256, `$fileHeader` (промт + заголовок входного файла) в ветке `--file` (доказательство: `Parser::ParseFile` — 0 ошибок; `test-feed.ps1` — exit 0; BOM на месте, 13 760 байт)
+25.12.2026 — P1.006 — проверка API интерфейса без LLM и обновление снимка `test\`: `py_compile` — exit 0, JS обоих экранов `node --check` — exit 0, HTTP-сценарий архива и очереди — ALL PASS; снимок пересобран (доказательство: `python -B tools\build-test-snapshot.py` — exit 0, `python -B tools\build-test-snapshot.py --check` — exit 0; все файлы `test\` — UTF-8 без BOM; временные артефакты проверки удалены, `state.tsv` — 81 байт, только шапка)
+25.12.2026 — P1.005 — сохранение из формы архива и синхронизация из очереди: `POST /api/archive/save` пишет `.txt` в `Анализ\<ДДММГГ>\Проекты\<проект>\Вход` и `inbox\`, регистрирует строку в `state.tsv`; `sync_archive_from_queue()` раскладывает вердикт, промт и лог по этапам архива (доказательство: временный `aq-smoke` создал `Анализ\251226\Проекты\Elv Landing\Вход\2026-12-25_001__aq-smoke.txt` и `inbox\...`, статус `не скормил`; после имитации результата очереди созданы `Вердикт opencode\1\<base>.verdict.txt`, `Вердикт opencode\1\<base>.log`, `Промты гугл\<base>.google.txt`, повторная синхронизация не создала N=2; после теста файлы удалены, `state.tsv` восстановлен побайтово)
+25.12.2026 — P1.004 — рабочий экран архива разборов в `ui.py` по макету HTML: `/` и `/archive` отдают таблицу «Папка проекта | Дата | Вердикт Opencode | Промт гугл | Анализ deepseek/qwen/kimi/Claude», фильтры по проекту и дате, модалки этапов, форма сохранения; `/queue` остаётся экраном очереди (доказательство: HTTP-проверка `GET /`, `GET /queue`, `GET /api/archive` — 200; проекты `Elv Landing`, `Elv test`, `info-main`; дата `251226` → `25.12.2026`; пустой архив — 0 строк; `node --check` JS — exit 0)
+25.12.2026 — P1.003 — живая проверка `external_directory: deny` на ветке `--file`: check-extdir.txt (38 886 символов) разобран, exit_code 0, input_mode file, статус `скормил`, созданы verdict и google prompt (доказательство: лог 2026-12-25_07-43-54__check-extdir.log — exit_code 0, input_mode: file, маркеры ===VERDICT=== / ===GOOGLE_PROMPT=== / ===END=== разобраны; тестовые артефакты удалены при очистке очереди)
+25.12.2026 — P1.002 — ветка больших файлов (`--file`) проверена на smoke-large.txt (49 672 символа): exit_code 0, input_mode file, статус `скормил`, созданы .verdict.txt и .google.txt (доказательство: лог 2026-12-25_07-38-55__smoke-large.log — exit_code 0, input_mode: file; тестовые артефакты удалены при очистке очереди)
+25.12.2026 — P1.001 — первый живой прогон feed.ps1 на коротком smoke-test.txt: exit_code 0, статус `скормил`, созданы .verdict.txt и .google.txt (доказательство: лог 2026-12-25_07-37-34__smoke-test.log — exit_code 0, input_mode: inline; state.tsv: статус `скормил`; тестовые артефакты удалены при очистке очереди)
+25.12.2026 — AQ-003 — создан feed.ps1 (UTF-8 с BOM), Parser::ParseFile — 0 ошибок, -SyncOnly — exit 0 (доказательство: `[System.Management.Automation.Language.Parser]::ParseFile` — 0 ошибок; запуск `feed.ps1 -SyncOnly` на пустом inbox — exit 0)
+25.12.2026 — AQ-002 — создан agent-prompt.txt, 3710 байт, UTF-8 без BOM (доказательство: размер файла 3710 байт, BOM=False)
+25.12.2026 — AQ-001 — созданы 6 папок очереди (inbox, done, failed, verdicts, prompts, logs) и state.tsv (доказательство: листинг D:\ai-queue; шапка state.tsv — 8 колонок)
+
+
+===== FILE: .gitignore =====
+
+# Данные прогонов очереди — не отслеживаются в git
+inbox/
+done/
+failed/
+verdicts/
+prompts/
+logs/
+state.tsv
+state.tsv.*.tmp
+feed.lock
+queue-map.json
+quarantine/
+Анализ/
+__pycache__/
