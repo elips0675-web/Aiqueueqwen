@@ -810,6 +810,7 @@ try {
 
 ===== FILE: ui.py =====
 
+from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -838,10 +839,15 @@ HOST, PORT = "127.0.0.1", 8765
 MAX_BODY_BYTES = 5 * 1024 * 1024
 SAVE_LOCK = threading.Lock()
 JOB_LOCK = threading.Lock()
+# FIFO-очередь фоновых задач (P3.013): при занятой задаче новый запуск не
+# отклоняется, а встаёт в очередь; 409 — только при переполнении.
+MAX_JOB_QUEUE = 32
+JOB_QUEUE = deque()
 CURRENT_JOB = {
     "id": 0, "running": False, "mode": "",
     "started_at": "", "finished_at": "", "output": "Готово.",
     "project": "", "dateKey": "", "round": None, "base": "", "file": "", "result": None,
+    "queued": 0, "last_output": "",
 }
 DATE_KEY_RE = re.compile(r"^\d{6}$")
 MODELS = (
@@ -1443,10 +1449,13 @@ async function pollJob(){
     const job = await r.json();
     if (!r.ok) throw new Error(job.message || `HTTP ${r.status}`);
     if (job.running) {
-      setMsg(`Выполняется задача #${job.id} (${job.mode})...`);
+      let text = `Выполняется задача #${job.id} (${job.mode})...`;
+      if (job.queued > 0) text += ` (в очереди: ${job.queued})`;
+      if (job.last_output) text += '\\n' + job.last_output;
+      setMsg(text);
       pollTimer = setTimeout(pollJob, 1500);
     } else {
-      let text = job.output || 'Готово.';
+      let text = job.output || job.last_output || 'Готово.';
       const res = job.result;
       if (res && res.google_prompt) {
         try {
@@ -1721,10 +1730,13 @@ async function pollJob() {
     const job = await r.json();
     if (!r.ok) throw new Error(job.message || `HTTP ${r.status}`);
     if (job.running) {
-      document.getElementById('out').textContent = `Выполняется задача #${job.id} (${job.mode})...`;
+      let text = `Выполняется задача #${job.id} (${job.mode})...`;
+      if (job.queued > 0) text += ` (в очереди: ${job.queued})`;
+      if (job.last_output) text += '\\n' + job.last_output;
+      document.getElementById('out').textContent = text;
       pollTimer = setTimeout(pollJob, 1500);
     } else {
-      document.getElementById('out').textContent = job.output || 'Готово.';
+      document.getElementById('out').textContent = job.output || job.last_output || 'Готово.';
       pollTimer = null;
       await refresh();
     }
@@ -1945,27 +1957,31 @@ def run_feed(sync_only: bool = False, only_file: str = "", timeout: int = 600) -
     return f"exit={proc.returncode}\n{stdout}{stderr}".strip()
 
 
-def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "", job_meta=None):
-    mode = "sync" if sync_only else "run"
-    meta = job_meta if isinstance(job_meta, dict) else {}
-    with JOB_LOCK:
-        if CURRENT_JOB["running"]:
-            return None
-        job_id = CURRENT_JOB["id"] + 1
-        CURRENT_JOB.update({
-            "id": job_id,
-            "running": True,
-            "mode": mode,
-            "started_at": datetime.now().isoformat(timespec="seconds"),
-            "finished_at": "",
-            "output": f"{prefix}Выполняется...".strip(),
-            "project": meta.get("project", ""),
-            "dateKey": meta.get("dateKey", ""),
-            "round": meta.get("round"),
-            "base": meta.get("base", ""),
-            "file": only_file or "",
-            "result": None,
-        })
+def _begin_job_locked(entry):
+    """Переключить CURRENT_JOB на задачу entry. Вызывать только под JOB_LOCK."""
+    CURRENT_JOB.update({
+        "id": entry["id"],
+        "running": True,
+        "mode": entry["mode"],
+        "started_at": datetime.now().isoformat(timespec="seconds"),
+        "finished_at": "",
+        "output": f"{entry['prefix']}Выполняется...".strip(),
+        "project": entry["meta"].get("project", ""),
+        "dateKey": entry["meta"].get("dateKey", ""),
+        "round": entry["meta"].get("round"),
+        "base": entry["meta"].get("base", ""),
+        "file": entry["only_file"] or "",
+        "result": None,
+        "queued": len(JOB_QUEUE),
+    })
+
+
+def _run_job(entry):
+    """Выполнить одну задачу очереди: вернёт (итоговый текст, снимок раунда)."""
+    sync_only = entry["mode"] == "sync"
+    only_file = entry["only_file"]
+    meta = entry["meta"]
+    prefix = entry["prefix"]
 
     def round_snapshot():
         if meta.get("round") is None:
@@ -1981,27 +1997,72 @@ def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
         except (OSError, ValueError, TypeError):
             return None
 
-    def worker():
-        result = prefix.strip()
-        round_res = None
-        try:
-            result = (prefix + run_feed(sync_only=sync_only, only_file=only_file)).strip()
-            if not sync_only:
-                sync_archive_from_queue()
-                round_res = round_snapshot()
-        except Exception as exc:  # noqa: BLE001 - задача не должна оставлять running=True
-            result = (result + f"\nОшибка: {exc}").strip()
+    result = prefix.strip()
+    round_res = None
+    try:
+        result = (prefix + run_feed(sync_only=sync_only, only_file=only_file)).strip()
+        if not sync_only:
+            sync_archive_from_queue()
             round_res = round_snapshot()
-        finally:
-            with JOB_LOCK:
-                CURRENT_JOB.update({
-                    "running": False,
-                    "finished_at": datetime.now().isoformat(timespec="seconds"),
-                    "output": result,
-                    "result": round_res,
-                })
+    except Exception as exc:  # noqa: BLE001 - задача не должна оставлять running=True
+        result = (result + f"\nОшибка: {exc}").strip()
+        round_res = round_snapshot()
+    return result, round_res
 
-    threading.Thread(target=worker, daemon=True).start()
+
+def _job_dispatcher(entry):
+    """Единственный рабочий поток: выполняет задачу и берёт следующую из
+    JOB_QUEUE.popleft(), пока очередь не опустеет (P3.013).
+
+    Итог завершившейся задачи уходит в CURRENT_JOB["last_output"], чтобы UI
+    не потерял его, когда следующая задача сразу затирает output; при
+    опустошении очереди — running=False, queued=0 и обновлённые output и
+    last_output.
+    """
+    while entry is not None:
+        try:
+            result, round_res = _run_job(entry)
+        except Exception as exc:  # noqa: BLE001 - сбой round_snapshot не должен застрять в running
+            result = (f"{entry['prefix']}Ошибка: {exc}").strip()
+            round_res = None
+        with JOB_LOCK:
+            CURRENT_JOB["last_output"] = result
+            if JOB_QUEUE:
+                nxt = JOB_QUEUE.popleft()
+                _begin_job_locked(nxt)
+                entry = nxt
+                continue
+            CURRENT_JOB.update({
+                "running": False,
+                "finished_at": datetime.now().isoformat(timespec="seconds"),
+                "output": result,
+                "result": round_res,
+                "last_output": result,
+                "queued": 0,
+            })
+            entry = None
+
+
+def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "", job_meta=None):
+    mode = "sync" if sync_only else "run"
+    meta = job_meta if isinstance(job_meta, dict) else {}
+    entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
+    with JOB_LOCK:
+        if CURRENT_JOB["running"]:
+            # Переполнение очереди → None → 409; откат копии inbox\ в
+            # save_archive/start_round_run срабатывает как раньше.
+            if len(JOB_QUEUE) >= MAX_JOB_QUEUE:
+                return None
+            # Очередной id: id текущей задачи + её позиция в очереди + 1.
+            entry["id"] = CURRENT_JOB["id"] + len(JOB_QUEUE) + 1
+            JOB_QUEUE.append(entry)
+            CURRENT_JOB["queued"] = len(JOB_QUEUE)
+            return entry["id"]
+        entry["id"] = CURRENT_JOB["id"] + 1
+        _begin_job_locked(entry)
+        job_id = entry["id"]
+
+    threading.Thread(target=_job_dispatcher, args=(entry,), daemon=True).start()
     return job_id
 
 
@@ -2223,7 +2284,9 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
     try:
         log_dir = dialog_log_dir()
         log_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        # Миллисекунды: два вызова dialog_turn(..., turn_no=0) в одну секунду
+        # не должны перезаписывать логи друг друга.
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")[:-3]
         path = log_dir / f"{stamp}__{os.getpid()}_t{int(turn_no):02d}_{who}.log"
         content = (
             f"turn: {turn_no}\n"
@@ -3179,7 +3242,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(404, {"message": "Строка архива не найдена"})
         elif parsed.path == "/api/job":
             with JOB_LOCK:
-                self._send_json(200, dict(CURRENT_JOB))
+                job = dict(CURRENT_JOB)
+                job["queued"] = len(JOB_QUEUE)
+            self._send_json(200, job)
         elif parsed.path == "/api/dialog":
             self._send_json(200, dialog_state())
         elif parsed.path == "/api/file":
@@ -3958,20 +4023,35 @@ def main():
         ok("input_mode: file" in log_text, "ожидался input_mode: file (всегда --file)")
         ok(list((tmp / "done").glob("*runner*.txt")), "runner не перенесён в done")
 
-        # 6. Параллельные запуски: 409; save_archive откатывает копию inbox
+        # 6. FIFO-очередь фоновых задач (P3.013): второй запуск встаёт в
+        # очередь (202 со следующим id), 409 — только при переполнении очереди,
+        # save_archive откатывает копию inbox\
         os.environ["FAKE_OPENCODE_MODE"] = "slow"
-        st, data = req("POST", "/api/run", {})
-        ok(st == 202, f"первый /api/run: {st}")
-        st, _ = req("POST", "/api/run", {})
-        ok(st == 409, f"второй /api/run: ожидался 409, получен {st}")
-        st, data = req("POST", "/api/archive/save",
-                       {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
-        ok(st == 409, f"archive/save при занятой задаче: ожидался 409, получен {st}")
+        st, d1 = req("POST", "/api/run", {})
+        ok(st == 202 and d1.get("job_id"), f"первый /api/run: {st} {d1}")
+        st, d2 = req("POST", "/api/run", {})
+        ok(st == 202 and d2.get("job_id") == d1["job_id"] + 1,
+           f"второй /api/run: ожидался 202 со следующим id, получен {st} {d2}")
+        st, job = req("GET", "/api/job")
+        ok(st == 200 and job.get("queued", 0) >= 1,
+           f"queued после второго запуска: {st} {job.get('queued')}")
+        old_max_queue = ui.MAX_JOB_QUEUE
+        try:
+            ui.MAX_JOB_QUEUE = 1  # в очереди уже лежит d2 → переполнение
+            st, data = req("POST", "/api/archive/save",
+                           {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
+            ok(st == 409, f"archive/save при переполненной очереди: ожидался 409, получен {st}")
+        finally:
+            ui.MAX_JOB_QUEUE = old_max_queue
         today = time.strftime("%d%m%y")
         vhod = tmp / "Анализ" / today / "Проекты" / "P1" / "Вход"
         ok(len(list(vhod.glob("*.txt"))) == 1, "409: архивная копия в Вход должна остаться")
         ok(not list((tmp / "inbox").glob("*busy*.txt")), "409: копия inbox должна быть убрана")
         job = wait_job()
+        ok(job.get("id") == d2["job_id"],
+           f"после очереди id={job.get('id')}, ожидался {d2['job_id']}")
+        ok(job.get("queued") == 0, f"очередь не опустела: {job.get('queued')}")
+        ok(bool(job.get("last_output")), f"last_output пуст: {job}")
         ok("exit=0" in job["output"], f"slow-задача: {job['output']}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 

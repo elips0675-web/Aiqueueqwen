@@ -202,20 +202,35 @@ def main():
         ok("input_mode: file" in log_text, "ожидался input_mode: file (всегда --file)")
         ok(list((tmp / "done").glob("*runner*.txt")), "runner не перенесён в done")
 
-        # 6. Параллельные запуски: 409; save_archive откатывает копию inbox
+        # 6. FIFO-очередь фоновых задач (P3.013): второй запуск встаёт в
+        # очередь (202 со следующим id), 409 — только при переполнении очереди,
+        # save_archive откатывает копию inbox\
         os.environ["FAKE_OPENCODE_MODE"] = "slow"
-        st, data = req("POST", "/api/run", {})
-        ok(st == 202, f"первый /api/run: {st}")
-        st, _ = req("POST", "/api/run", {})
-        ok(st == 409, f"второй /api/run: ожидался 409, получен {st}")
-        st, data = req("POST", "/api/archive/save",
-                       {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
-        ok(st == 409, f"archive/save при занятой задаче: ожидался 409, получен {st}")
+        st, d1 = req("POST", "/api/run", {})
+        ok(st == 202 and d1.get("job_id"), f"первый /api/run: {st} {d1}")
+        st, d2 = req("POST", "/api/run", {})
+        ok(st == 202 and d2.get("job_id") == d1["job_id"] + 1,
+           f"второй /api/run: ожидался 202 со следующим id, получен {st} {d2}")
+        st, job = req("GET", "/api/job")
+        ok(st == 200 and job.get("queued", 0) >= 1,
+           f"queued после второго запуска: {st} {job.get('queued')}")
+        old_max_queue = ui.MAX_JOB_QUEUE
+        try:
+            ui.MAX_JOB_QUEUE = 1  # в очереди уже лежит d2 → переполнение
+            st, data = req("POST", "/api/archive/save",
+                           {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
+            ok(st == 409, f"archive/save при переполненной очереди: ожидался 409, получен {st}")
+        finally:
+            ui.MAX_JOB_QUEUE = old_max_queue
         today = time.strftime("%d%m%y")
         vhod = tmp / "Анализ" / today / "Проекты" / "P1" / "Вход"
         ok(len(list(vhod.glob("*.txt"))) == 1, "409: архивная копия в Вход должна остаться")
         ok(not list((tmp / "inbox").glob("*busy*.txt")), "409: копия inbox должна быть убрана")
         job = wait_job()
+        ok(job.get("id") == d2["job_id"],
+           f"после очереди id={job.get('id')}, ожидался {d2['job_id']}")
+        ok(job.get("queued") == 0, f"очередь не опустела: {job.get('queued')}")
+        ok(bool(job.get("last_output")), f"last_output пуст: {job}")
         ok("exit=0" in job["output"], f"slow-задача: {job['output']}")
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
