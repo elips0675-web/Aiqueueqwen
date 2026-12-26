@@ -83,6 +83,20 @@ if "%FAKE_OPENCODE_MODE%"=="prompt" (
   echo ```
   exit /b 0
 )
+if "%FAKE_OPENCODE_MODE%"=="prompt-inner" (
+  echo Quote: ===VERDICT=== and ===GOOGLE_PROMPT=== and ===END=== on one line
+  echo ```text
+  echo ===VERDICT===
+  echo ACCEPT - verdict with block
+  echo ```python
+  echo x = 1
+  echo ```
+  echo ===GOOGLE_PROMPT===
+  echo -
+  echo ===END===
+  echo ```
+  exit /b 0
+)
 echo ```text
 echo ===VERDICT===
 echo ACCEPT - test verdict
@@ -286,6 +300,73 @@ try {
     $dupArchRow2 = $activeAfter2 | Where-Object { $_.file -eq 'dup-archived-2.txt' } | Select-Object -First 1
     Assert-True ($null -ne $dupArchRow2 -and $dupArchRow2.status -eq 'скормил') "строка второго дубля не записана."
     Assert-True ($dupArchRow2.verdict_file -eq 'verdicts\sample.verdict.txt') ('дедупликация по $archiveRows не унаследовала вердикт: ' + $dupArchRow2.verdict_file)
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7д. Пустой (0 байт) файл пропускается в -SyncOnly и в полном прогоне
+    # (P4.002): без строки в state.tsv и без вызова LLM — mode=fail: если бы
+    # LLM вызвался, статус был бы ошибка(1) с переносом в failed\, а файла
+    # в inbox уже не было бы.
+    [System.IO.File]::WriteAllBytes((Join-Path $tmpRoot 'inbox\empty.txt'), [byte[]]@())
+    $env:FAKE_OPENCODE_MODE = 'fail'
+    $r = Invoke-Feed -FeedArgs @('-SyncOnly')
+    Assert-True ($r.Code -eq 0) ("SyncOnly с пустым файлом: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    Assert-True ($null -eq ($state | Where-Object { $_.file -eq 'empty.txt' })) "пустой файл не должен получить строку в -SyncOnly."
+    $r = Invoke-Feed
+    Assert-True ($r.Code -eq 0) ("полный прогон с пустым файлом: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    Assert-True ($null -eq ($state | Where-Object { $_.file -eq 'empty.txt' })) "пустой файл не должен получить строку в state.tsv."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'inbox\empty.txt')) "пустой файл должен остаться в inbox."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7е. Привязка маркеров к началу строки и снятие только внешней обёртки
+    # (P4.004): строка-цитата всех трёх маркеров одной строкой не должна
+    # ломать разбор, внутренний блок ```python сохраняется в вердикте.
+    $env:FAKE_OPENCODE_MODE = 'prompt-inner'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\inner.txt'), "Текст с внутренним блоком`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'inner.txt')
+    Assert-True ($r.Code -eq 0) ("внутренний блок: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $innerRow = $state | Where-Object { $_.file -eq 'inner.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $innerRow -and $innerRow.status -eq 'скормил') "inner.txt должен получить статус скормил."
+    Assert-True ($innerRow.verdict_short -eq 'ACCEPT - verdict with block') ("verdict_short: " + $innerRow.verdict_short)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\inner.txt')) "inner.txt не перенесён в done\."
+    $innerVerdict = [System.IO.File]::ReadAllText((Join-Path $tmpRoot 'verdicts\inner.verdict.txt'), $utf8NoBom)
+    Assert-True ($innerVerdict -match '(?m)^```python\r?$') "внутренний блок кода должен сохраниться в вердикте."
+    Assert-True ($innerVerdict -match 'x = 1') "содержимое внутреннего блока потеряно."
+    Assert-True (-not ($innerVerdict -match 'Quote:')) "строка-цитата не должна попасть в вердикт."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7ж. Залоченный для записи файл: Move-Item падает, но прогон не
+    # обрывается — файл получает ошибка(1) и отдельный лог сбоя, а следующий
+    # нормальный файл обрабатывается (P4.001).
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\normal.txt'), "Нормальный файл`n", $utf8NoBom)
+    $lockedPath = Join-Path $tmpRoot 'inbox\locked.txt'
+    [System.IO.File]::WriteAllText($lockedPath, "Залоченный файл`n", $utf8NoBom)
+    $holder2 = [System.IO.File]::Open(
+        $lockedPath,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
+    try {
+        $env:FAKE_OPENCODE_MODE = 'prompt'
+        $r = Invoke-Feed
+        Assert-True ($r.Code -eq 0) ("залоченный файл: exit=" + $r.Code + " " + $r.Output)
+    } finally {
+        $holder2.Dispose()
+    }
+    $state = Get-StateRows
+    $lockedRow = $state | Where-Object { $_.file -eq 'locked.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $lockedRow -and $lockedRow.status -eq 'ошибка(1)') ("залоченный файл: ожидался ошибка(1), получено " + $(if ($lockedRow) { $lockedRow.status } else { 'нет строки' }))
+    $failLogFound = $false
+    foreach ($lg in @(Get-ChildItem -LiteralPath (Join-Path $tmpRoot 'logs') -Filter '*.log')) {
+        if ([System.IO.File]::ReadAllText($lg.FullName, $utf8NoBom) -match 'Сбой обработки файла') { $failLogFound = $true; break }
+    }
+    Assert-True $failLogFound "нет лога с 'Сбой обработки файла'."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'inbox\locked.txt')) "залоченный файл должен остаться в inbox (move не удался)."
+    $normalRow = $state | Where-Object { $_.file -eq 'normal.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $normalRow -and $normalRow.status -eq 'скормил') "нормальный файл должен обработаться после сбоя залоченного."
     $env:FAKE_OPENCODE_MODE = ''
 
     # 8. Временные файлы state.tsv.<PID>.tmp не остаются

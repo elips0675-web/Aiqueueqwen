@@ -243,13 +243,45 @@ function Get-RelativeToRoot {
 
 function Remove-FenceLines {
     param([string]$Text)
-    $lines = $Text -split "`r?`n"
+    # P4.004: снимаем только внешнюю обёртку — первая и последняя непустые
+    # строки должны быть заборами ```...```. Внутренние блоки кода внутри
+    # текста сохраняются (старая версия удаляла все строки-заборы подряд).
+    $lines = @($Text -split "`r?`n")
+    $first = -1
+    $last = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i].Trim() -eq '') { continue }
+        if ($first -lt 0) { $first = $i }
+        $last = $i
+    }
+    if ($first -lt 0 -or $first -eq $last) { return ($Text.Trim()) }
+    $openFence = $lines[$first] -match '^\s*```[A-Za-z0-9_+.-]*\s*$'
+    $closeFence = $lines[$last] -match '^\s*```\s*$'
+    if (-not ($openFence -and $closeFence)) { return ($Text.Trim()) }
     $kept = New-Object System.Collections.Generic.List[string]
-    foreach ($line in $lines) {
-        if ($line -match '^\s*```[A-Za-z0-9_+.-]*\s*$') { continue }
-        $kept.Add($line)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -eq $first -or $i -eq $last) { continue }
+        $kept.Add($lines[$i])
     }
     return (($kept -join "`n").Trim())
+}
+
+function Test-StableFile {
+    # P4.002: пустой или меняющийся за 150 мс файл (размер/время записи)
+    # пропускаем: архив 0-байт игнорирует, а очередь зовёт LLM впустую.
+    param([System.IO.FileInfo]$File)
+    try {
+        $File.Refresh()
+        if ($File.Length -eq 0) { return $false }
+        $len = $File.Length
+        $ticks = $File.LastWriteTimeUtc.Ticks
+        Start-Sleep -Milliseconds 150
+        $File.Refresh()
+        if ($File.Length -eq 0) { return $false }
+        return ($File.Length -eq $len -and $File.LastWriteTimeUtc.Ticks -eq $ticks)
+    } catch {
+        return $false
+    }
 }
 
 function Resolve-Opencode {
@@ -307,6 +339,7 @@ if ($OnlyFile -ne '') {
 
 if ($SyncOnly) {
     foreach ($f in $inboxFiles) {
+        if (-not (Test-StableFile $f)) { continue }
         $sha = Get-Sha256 $f.FullName
         $doneRow = $rows | Where-Object { $_.sha256 -eq $sha -and $_.status -eq 'скормил' } | Select-Object -First 1
         if (-not $doneRow) {
@@ -342,7 +375,13 @@ if (Test-Path -LiteralPath $promptPath -PathType Leaf) {
     $promptText = [System.IO.File]::ReadAllText($promptPath, [System.Text.Encoding]::UTF8)
 }
 
-foreach ($f in $inboxFiles) {
+# P4.001: обработка одного файла вынесена в функцию, чтобы сбой (залочка,
+# битые метаданные, отказ файловой системы) не обрывал прогон остальных
+# файлов inbox\: catch в главном цикле пишет лог и статус ошибка(1),
+# пытается увести файл в failed\ и петля продолжает работу.
+function Invoke-InboxFile {
+    param([System.IO.FileInfo]$f)
+
     $sha = Get-Sha256 $f.FullName
 
     # Дедупликация: уже успешно разобранный файл переносим в done\ и
@@ -362,7 +401,7 @@ foreach ($f in $inboxFiles) {
         [void]$rows.Add($dupRow)
         [void](Move-ToDir $f.FullName $doneDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $row = $rows | Where-Object { $_.sha256 -eq $sha } | Select-Object -First 1
@@ -390,7 +429,7 @@ foreach ($f in $inboxFiles) {
         $row.log = Get-RelativeToRoot $rootFull $logPath
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $exe = Resolve-Opencode
@@ -405,7 +444,7 @@ foreach ($f in $inboxFiles) {
         $row.log = Get-RelativeToRoot $rootFull $logPath
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $fileHeader = $promptText.TrimEnd() + "`n`n=== ВХОДНОЙ ФАЙЛ: " + $f.Name + " ==="
@@ -449,17 +488,17 @@ foreach ($f in $inboxFiles) {
         $row.status = "ошибка($code)"
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $clean = Remove-FenceLines $raw
-    $pattern = '(?s)===VERDICT===\s*(.*?)\s*===GOOGLE_PROMPT===\s*(.*?)\s*===END==='
+    $pattern = '(?ms)^===VERDICT===[ \t]*\r?$\r?\n(.*?)^===GOOGLE_PROMPT===[ \t]*\r?$\r?\n(.*?)^===END===[ \t]*\r?$'
     $match = [regex]::Match($clean, $pattern)
     if (-not $match.Success) {
         $row.status = 'НЕТ_МАРКЕРОВ'
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $verdictBlock = $match.Groups[1].Value.Trim()
@@ -487,6 +526,48 @@ foreach ($f in $inboxFiles) {
     $row.updated_at = Get-Timestamp
     [void](Move-ToDir $f.FullName $doneDir)
     Write-State $statePath $rows
+}
+
+foreach ($f in $inboxFiles) {
+    # P4.001: сбой одного файла не обрывает прогон остальных inbox\.
+    try {
+        if (-not (Test-StableFile $f)) { continue }
+        Invoke-InboxFile $f
+    } catch {
+        $failMsg = 'Сбой обработки файла: ' + $_.Exception.Message
+        try {
+            $failBase = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $failStamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
+            $failLog = Get-UniqueFilePath $logsDir ($failStamp + '__' + $failBase) '.log'
+            Write-Utf8File $failLog ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$failMsg`r`n")
+            $failSha = $null
+            try { $failSha = Get-Sha256 $f.FullName } catch { $failSha = $null }
+            $failRow = $null
+            if ($null -ne $failSha) {
+                $failRow = $rows | Where-Object { $_.sha256 -eq $failSha } | Select-Object -First 1
+            }
+            if ($null -eq $failRow) {
+                $failRow = New-StateRow $failSha $f.Name
+                [void]$rows.Add($failRow)
+            } else {
+                $failRow.file = $f.Name
+            }
+            $failRow.status = 'ошибка(1)'
+            $failRow.updated_at = Get-Timestamp
+            $failRow.verdict_short = ''
+            $failRow.verdict_file = ''
+            $failRow.google_prompt_file = ''
+            $failRow.log = Get-RelativeToRoot $rootFull $failLog
+            try {
+                [void](Move-ToDir $f.FullName $failedDir)
+            } catch { }
+            Write-State $statePath $rows
+        } catch {
+            # Последний рубеж: и ошибка записи состояния не должна ронять прогон.
+            [Console]::Error.WriteLine("Сбой обработки $($f.Name): " + $_.Exception.Message)
+        }
+        continue
+    }
 }
 } finally {
     if ($null -ne $lockStream) {
@@ -578,6 +659,20 @@ if "%FAKE_OPENCODE_MODE%"=="prompt" (
   echo CLARIFY - test verdict
   echo ===GOOGLE_PROMPT===
   echo Ask google prompt text
+  echo ===END===
+  echo ```
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="prompt-inner" (
+  echo Quote: ===VERDICT=== and ===GOOGLE_PROMPT=== and ===END=== on one line
+  echo ```text
+  echo ===VERDICT===
+  echo ACCEPT - verdict with block
+  echo ```python
+  echo x = 1
+  echo ```
+  echo ===GOOGLE_PROMPT===
+  echo -
   echo ===END===
   echo ```
   exit /b 0
@@ -785,6 +880,73 @@ try {
     $dupArchRow2 = $activeAfter2 | Where-Object { $_.file -eq 'dup-archived-2.txt' } | Select-Object -First 1
     Assert-True ($null -ne $dupArchRow2 -and $dupArchRow2.status -eq 'скормил') "строка второго дубля не записана."
     Assert-True ($dupArchRow2.verdict_file -eq 'verdicts\sample.verdict.txt') ('дедупликация по $archiveRows не унаследовала вердикт: ' + $dupArchRow2.verdict_file)
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7д. Пустой (0 байт) файл пропускается в -SyncOnly и в полном прогоне
+    # (P4.002): без строки в state.tsv и без вызова LLM — mode=fail: если бы
+    # LLM вызвался, статус был бы ошибка(1) с переносом в failed\, а файла
+    # в inbox уже не было бы.
+    [System.IO.File]::WriteAllBytes((Join-Path $tmpRoot 'inbox\empty.txt'), [byte[]]@())
+    $env:FAKE_OPENCODE_MODE = 'fail'
+    $r = Invoke-Feed -FeedArgs @('-SyncOnly')
+    Assert-True ($r.Code -eq 0) ("SyncOnly с пустым файлом: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    Assert-True ($null -eq ($state | Where-Object { $_.file -eq 'empty.txt' })) "пустой файл не должен получить строку в -SyncOnly."
+    $r = Invoke-Feed
+    Assert-True ($r.Code -eq 0) ("полный прогон с пустым файлом: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    Assert-True ($null -eq ($state | Where-Object { $_.file -eq 'empty.txt' })) "пустой файл не должен получить строку в state.tsv."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'inbox\empty.txt')) "пустой файл должен остаться в inbox."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7е. Привязка маркеров к началу строки и снятие только внешней обёртки
+    # (P4.004): строка-цитата всех трёх маркеров одной строкой не должна
+    # ломать разбор, внутренний блок ```python сохраняется в вердикте.
+    $env:FAKE_OPENCODE_MODE = 'prompt-inner'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\inner.txt'), "Текст с внутренним блоком`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'inner.txt')
+    Assert-True ($r.Code -eq 0) ("внутренний блок: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $innerRow = $state | Where-Object { $_.file -eq 'inner.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $innerRow -and $innerRow.status -eq 'скормил') "inner.txt должен получить статус скормил."
+    Assert-True ($innerRow.verdict_short -eq 'ACCEPT - verdict with block') ("verdict_short: " + $innerRow.verdict_short)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\inner.txt')) "inner.txt не перенесён в done\."
+    $innerVerdict = [System.IO.File]::ReadAllText((Join-Path $tmpRoot 'verdicts\inner.verdict.txt'), $utf8NoBom)
+    Assert-True ($innerVerdict -match '(?m)^```python\r?$') "внутренний блок кода должен сохраниться в вердикте."
+    Assert-True ($innerVerdict -match 'x = 1') "содержимое внутреннего блока потеряно."
+    Assert-True (-not ($innerVerdict -match 'Quote:')) "строка-цитата не должна попасть в вердикт."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 7ж. Залоченный для записи файл: Move-Item падает, но прогон не
+    # обрывается — файл получает ошибка(1) и отдельный лог сбоя, а следующий
+    # нормальный файл обрабатывается (P4.001).
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\normal.txt'), "Нормальный файл`n", $utf8NoBom)
+    $lockedPath = Join-Path $tmpRoot 'inbox\locked.txt'
+    [System.IO.File]::WriteAllText($lockedPath, "Залоченный файл`n", $utf8NoBom)
+    $holder2 = [System.IO.File]::Open(
+        $lockedPath,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
+    try {
+        $env:FAKE_OPENCODE_MODE = 'prompt'
+        $r = Invoke-Feed
+        Assert-True ($r.Code -eq 0) ("залоченный файл: exit=" + $r.Code + " " + $r.Output)
+    } finally {
+        $holder2.Dispose()
+    }
+    $state = Get-StateRows
+    $lockedRow = $state | Where-Object { $_.file -eq 'locked.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $lockedRow -and $lockedRow.status -eq 'ошибка(1)') ("залоченный файл: ожидался ошибка(1), получено " + $(if ($lockedRow) { $lockedRow.status } else { 'нет строки' }))
+    $failLogFound = $false
+    foreach ($lg in @(Get-ChildItem -LiteralPath (Join-Path $tmpRoot 'logs') -Filter '*.log')) {
+        if ([System.IO.File]::ReadAllText($lg.FullName, $utf8NoBom) -match 'Сбой обработки файла') { $failLogFound = $true; break }
+    }
+    Assert-True $failLogFound "нет лога с 'Сбой обработки файла'."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'inbox\locked.txt')) "залоченный файл должен остаться в inbox (move не удался)."
+    $normalRow = $state | Where-Object { $_.file -eq 'normal.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $normalRow -and $normalRow.status -eq 'скормил') "нормальный файл должен обработаться после сбоя залоченного."
     $env:FAKE_OPENCODE_MODE = ''
 
     # 8. Временные файлы state.tsv.<PID>.tmp не остаются
@@ -2583,7 +2745,10 @@ def read_state():
     for attempt in range(10):
         try:
             with STATE.open("r", encoding="utf-8", newline="") as f:
-                return list(csv.DictReader(f, delimiter="\t"))
+                # QUOTE_NONE (P4.003): двойная кавычка в verdict_short — обычный
+                # символ, а не обрамление поля: иначе csv-парсер склеивает
+                # соседние строки state.tsv.
+                return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
         except OSError:
             if attempt == 9:
                 raise
@@ -4203,6 +4368,30 @@ def main():
         finally:
             state.rmdir()
             backup.rename(state)
+
+        # 12б. P4.003: verdict_short, начинающийся с непарной двойной кавычки
+        # (цитата модели), не должен склеивать соседние строки state.tsv —
+        # read_state() читает с QUOTE_NONE
+        state_bak_bytes = state.read_bytes()
+        header = ("sha256\tstatus\tupdated_at\tfile\tverdict_short\t"
+                  "verdict_file\tgoogle_prompt_file\tlog")
+        row_quote = ('h1\tскормил\t2026-12-26 00:00:01\tquote.txt\t'
+                     '"ПРИНЯТЬ — цитата модели\t\t\t')
+        row_after = ("h2\tскормил\t2026-12-26 00:00:02\tafter.txt\t"
+                     "ACCEPT - после кавычки\t\t\t")
+        try:
+            state.write_text(header + "\n" + row_quote + "\n" + row_after + "\n",
+                             encoding="utf-8", newline="\n")
+            st, rows = req("GET", "/api/state")
+            ok(st == 200 and len(rows) == 2,
+               f"непарная кавычка склеила строки state.tsv: {st} {rows}")
+            ok(rows[0]["file"] == "quote.txt" and rows[0]["verdict_short"].startswith('"'),
+               f"verdict_short с кавычкой потерян: {rows[0]}")
+            ok(rows[1]["file"] == "after.txt"
+               and rows[1]["verdict_short"] == "ACCEPT - после кавычки",
+               f"строка после непарной кавычки повреждена: {rows[1]}")
+        finally:
+            state.write_bytes(state_bak_bytes)
 
         # 13. Подбор лога: точный суффикс, а не подстрока
         proj = tmp / "logproj"

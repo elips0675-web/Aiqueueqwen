@@ -228,13 +228,45 @@ function Get-RelativeToRoot {
 
 function Remove-FenceLines {
     param([string]$Text)
-    $lines = $Text -split "`r?`n"
+    # P4.004: снимаем только внешнюю обёртку — первая и последняя непустые
+    # строки должны быть заборами ```...```. Внутренние блоки кода внутри
+    # текста сохраняются (старая версия удаляла все строки-заборы подряд).
+    $lines = @($Text -split "`r?`n")
+    $first = -1
+    $last = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i].Trim() -eq '') { continue }
+        if ($first -lt 0) { $first = $i }
+        $last = $i
+    }
+    if ($first -lt 0 -or $first -eq $last) { return ($Text.Trim()) }
+    $openFence = $lines[$first] -match '^\s*```[A-Za-z0-9_+.-]*\s*$'
+    $closeFence = $lines[$last] -match '^\s*```\s*$'
+    if (-not ($openFence -and $closeFence)) { return ($Text.Trim()) }
     $kept = New-Object System.Collections.Generic.List[string]
-    foreach ($line in $lines) {
-        if ($line -match '^\s*```[A-Za-z0-9_+.-]*\s*$') { continue }
-        $kept.Add($line)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -eq $first -or $i -eq $last) { continue }
+        $kept.Add($lines[$i])
     }
     return (($kept -join "`n").Trim())
+}
+
+function Test-StableFile {
+    # P4.002: пустой или меняющийся за 150 мс файл (размер/время записи)
+    # пропускаем: архив 0-байт игнорирует, а очередь зовёт LLM впустую.
+    param([System.IO.FileInfo]$File)
+    try {
+        $File.Refresh()
+        if ($File.Length -eq 0) { return $false }
+        $len = $File.Length
+        $ticks = $File.LastWriteTimeUtc.Ticks
+        Start-Sleep -Milliseconds 150
+        $File.Refresh()
+        if ($File.Length -eq 0) { return $false }
+        return ($File.Length -eq $len -and $File.LastWriteTimeUtc.Ticks -eq $ticks)
+    } catch {
+        return $false
+    }
 }
 
 function Resolve-Opencode {
@@ -292,6 +324,7 @@ if ($OnlyFile -ne '') {
 
 if ($SyncOnly) {
     foreach ($f in $inboxFiles) {
+        if (-not (Test-StableFile $f)) { continue }
         $sha = Get-Sha256 $f.FullName
         $doneRow = $rows | Where-Object { $_.sha256 -eq $sha -and $_.status -eq 'скормил' } | Select-Object -First 1
         if (-not $doneRow) {
@@ -327,7 +360,13 @@ if (Test-Path -LiteralPath $promptPath -PathType Leaf) {
     $promptText = [System.IO.File]::ReadAllText($promptPath, [System.Text.Encoding]::UTF8)
 }
 
-foreach ($f in $inboxFiles) {
+# P4.001: обработка одного файла вынесена в функцию, чтобы сбой (залочка,
+# битые метаданные, отказ файловой системы) не обрывал прогон остальных
+# файлов inbox\: catch в главном цикле пишет лог и статус ошибка(1),
+# пытается увести файл в failed\ и петля продолжает работу.
+function Invoke-InboxFile {
+    param([System.IO.FileInfo]$f)
+
     $sha = Get-Sha256 $f.FullName
 
     # Дедупликация: уже успешно разобранный файл переносим в done\ и
@@ -347,7 +386,7 @@ foreach ($f in $inboxFiles) {
         [void]$rows.Add($dupRow)
         [void](Move-ToDir $f.FullName $doneDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $row = $rows | Where-Object { $_.sha256 -eq $sha } | Select-Object -First 1
@@ -375,7 +414,7 @@ foreach ($f in $inboxFiles) {
         $row.log = Get-RelativeToRoot $rootFull $logPath
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $exe = Resolve-Opencode
@@ -390,7 +429,7 @@ foreach ($f in $inboxFiles) {
         $row.log = Get-RelativeToRoot $rootFull $logPath
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $fileHeader = $promptText.TrimEnd() + "`n`n=== ВХОДНОЙ ФАЙЛ: " + $f.Name + " ==="
@@ -434,17 +473,17 @@ foreach ($f in $inboxFiles) {
         $row.status = "ошибка($code)"
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $clean = Remove-FenceLines $raw
-    $pattern = '(?s)===VERDICT===\s*(.*?)\s*===GOOGLE_PROMPT===\s*(.*?)\s*===END==='
+    $pattern = '(?ms)^===VERDICT===[ \t]*\r?$\r?\n(.*?)^===GOOGLE_PROMPT===[ \t]*\r?$\r?\n(.*?)^===END===[ \t]*\r?$'
     $match = [regex]::Match($clean, $pattern)
     if (-not $match.Success) {
         $row.status = 'НЕТ_МАРКЕРОВ'
         [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
-        continue
+        return
     }
 
     $verdictBlock = $match.Groups[1].Value.Trim()
@@ -472,6 +511,48 @@ foreach ($f in $inboxFiles) {
     $row.updated_at = Get-Timestamp
     [void](Move-ToDir $f.FullName $doneDir)
     Write-State $statePath $rows
+}
+
+foreach ($f in $inboxFiles) {
+    # P4.001: сбой одного файла не обрывает прогон остальных inbox\.
+    try {
+        if (-not (Test-StableFile $f)) { continue }
+        Invoke-InboxFile $f
+    } catch {
+        $failMsg = 'Сбой обработки файла: ' + $_.Exception.Message
+        try {
+            $failBase = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $failStamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
+            $failLog = Get-UniqueFilePath $logsDir ($failStamp + '__' + $failBase) '.log'
+            Write-Utf8File $failLog ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$failMsg`r`n")
+            $failSha = $null
+            try { $failSha = Get-Sha256 $f.FullName } catch { $failSha = $null }
+            $failRow = $null
+            if ($null -ne $failSha) {
+                $failRow = $rows | Where-Object { $_.sha256 -eq $failSha } | Select-Object -First 1
+            }
+            if ($null -eq $failRow) {
+                $failRow = New-StateRow $failSha $f.Name
+                [void]$rows.Add($failRow)
+            } else {
+                $failRow.file = $f.Name
+            }
+            $failRow.status = 'ошибка(1)'
+            $failRow.updated_at = Get-Timestamp
+            $failRow.verdict_short = ''
+            $failRow.verdict_file = ''
+            $failRow.google_prompt_file = ''
+            $failRow.log = Get-RelativeToRoot $rootFull $failLog
+            try {
+                [void](Move-ToDir $f.FullName $failedDir)
+            } catch { }
+            Write-State $statePath $rows
+        } catch {
+            # Последний рубеж: и ошибка записи состояния не должна ронять прогон.
+            [Console]::Error.WriteLine("Сбой обработки $($f.Name): " + $_.Exception.Message)
+        }
+        continue
+    }
 }
 } finally {
     if ($null -ne $lockStream) {

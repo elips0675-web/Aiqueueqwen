@@ -7,18 +7,18 @@
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 24683 | 279 | нет | `3cdd6ce3cca697cbb930954db39bd97ba57f55319e59cfd7a6b2bba64c8cf5bf` |
+| `README.md` | 26040 | 291 | нет | `f4822e1cd3e46d6204495d93017334debe42978c1a40c079475dc51da46c2d67` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
-| `feed.ps1` | 19135 | 480 | да | `6d70544100ef2b7ad96f3602e5b286c8c38b5348a8def87c8dfe953079f17a8c` |
-| `test-feed.ps1` | 19874 | 309 | да | `d3c641582d463615a2749127408d4fa49d8bf58b01f522adf5806eaaf3307782` |
-| `test-ui.py` | 41925 | 688 | нет | `c62e3b2edd268d09328165efbf3dd2890bfd2b6c9d2e1afe3f0c61462959cb55` |
+| `feed.ps1` | 23180 | 561 | да | `523602d4e572aa0a5c6e05cc365a1fdcf47880e3f593f8f38033c48728b4af2f` |
+| `test-feed.ps1` | 25600 | 390 | да | `5c73e2241c5b9db248f2e07d2c2d507ffb9a34e89f822eb43fe7a3bb0860e24f` |
+| `test-ui.py` | 43501 | 712 | нет | `3dcf5ddcb49ff65f93e4dcf27bcb1ba072659e1ddc15e500ce7abb178feafc57` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 109057 | 2630 | нет | `8f510e2af973bfd6e2fdb7974de634f0a015ba9b8bff40caf523e2e1a2a2208b` |
+| `ui.py` | 109363 | 2633 | нет | `26d23f9935ec538abbf0c58b3fdfcb1fafcbc7409460dfc002cb50f83c456754` |
 | `round.py` | 13381 | 346 | нет | `936702dddb21b5894a70d1c36e74959a9b00715b7dd3e06a5b86287c3feb9d9f` |
-| `Что доделать.txt` | 19014 | 61 | нет | `658a35bffa8d785a2dac78f6102602a62a57fabd0b40ed5371227b3b1e47ef78` |
-| `Что сделано.txt` | 44291 | 48 | нет | `c32a83ba4478c7aa9f83097788eb166a8abd0fe81de10581c4fb6a55bc2bbc1b` |
+| `Что доделать.txt` | 16951 | 57 | нет | `1114d945a698612992a6325d997f70a38b483009a3e4319163e4c28a7e7cd7b3` |
+| `Что сделано.txt` | 47083 | 52 | нет | `e76cc02f108046d3b9a7c6ff545c28e28d9d0c33c16b7fdc5c940e49128ddee6` |
 
 ## Служебные файлы
 

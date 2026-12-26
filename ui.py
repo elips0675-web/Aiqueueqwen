@@ -1771,7 +1771,10 @@ def read_state():
     for attempt in range(10):
         try:
             with STATE.open("r", encoding="utf-8", newline="") as f:
-                return list(csv.DictReader(f, delimiter="\t"))
+                # QUOTE_NONE (P4.003): двойная кавычка в verdict_short — обычный
+                # символ, а не обрамление поля: иначе csv-парсер склеивает
+                # соседние строки state.tsv.
+                return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
         except OSError:
             if attempt == 9:
                 raise

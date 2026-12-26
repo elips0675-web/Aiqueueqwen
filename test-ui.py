@@ -383,6 +383,30 @@ def main():
             state.rmdir()
             backup.rename(state)
 
+        # 12б. P4.003: verdict_short, начинающийся с непарной двойной кавычки
+        # (цитата модели), не должен склеивать соседние строки state.tsv —
+        # read_state() читает с QUOTE_NONE
+        state_bak_bytes = state.read_bytes()
+        header = ("sha256\tstatus\tupdated_at\tfile\tverdict_short\t"
+                  "verdict_file\tgoogle_prompt_file\tlog")
+        row_quote = ('h1\tскормил\t2026-12-26 00:00:01\tquote.txt\t'
+                     '"ПРИНЯТЬ — цитата модели\t\t\t')
+        row_after = ("h2\tскормил\t2026-12-26 00:00:02\tafter.txt\t"
+                     "ACCEPT - после кавычки\t\t\t")
+        try:
+            state.write_text(header + "\n" + row_quote + "\n" + row_after + "\n",
+                             encoding="utf-8", newline="\n")
+            st, rows = req("GET", "/api/state")
+            ok(st == 200 and len(rows) == 2,
+               f"непарная кавычка склеила строки state.tsv: {st} {rows}")
+            ok(rows[0]["file"] == "quote.txt" and rows[0]["verdict_short"].startswith('"'),
+               f"verdict_short с кавычкой потерян: {rows[0]}")
+            ok(rows[1]["file"] == "after.txt"
+               and rows[1]["verdict_short"] == "ACCEPT - после кавычки",
+               f"строка после непарной кавычки повреждена: {rows[1]}")
+        finally:
+            state.write_bytes(state_bak_bytes)
+
         # 13. Подбор лога: точный суффикс, а не подстрока
         proj = tmp / "logproj"
         ld = proj / "Вердикт opencode" / "1"
