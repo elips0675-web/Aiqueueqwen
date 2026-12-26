@@ -43,11 +43,13 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 349 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 383 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
 placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
 найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
-`WinError 267`); волна 6
+`WinError 267`; сценарий 36: прямой CDP-транспорт хода `google` через
+локальный mock CDP — нормальный ответ, капча, `skipped` и продолжение
+диалога, отказ не-loopback URL до сети); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
 limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue dialog` —
 exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
@@ -67,6 +69,10 @@ Google ↔ deepseek ↔ mimo»:
 история живёт **только в памяти процесса**, ни одного txt-файла в корне; ход —
 `opencode run --agent <agent> --model <model> --file <tmp> "<инструкция>"`,
 промт пишется во временный `.prompt` в `%TEMP%` и удаляется в `finally`.
+Ход `google` может идти и напрямую через Chrome DevTools Protocol
+(`DIALOG_GOOGLE_CDP_URL`, только loopback; см. §7): Python сам открывает
+Google AI Mode в отдельном Chrome, без opencode, квоты и tool calling; на
+живом Chrome с Google AI Mode этот режим ещё не прогонялся.
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
 Открытые пункты: P4.016, P4.017 (не проверено на живом стенде — нужен
@@ -434,6 +440,34 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   ошибка хода «пустой ответ opencode после очистки служебных строк»
   (P4.018). Ход deepseek/mimo/ollama без `===STATUS===` остаётся `ok: true` со
   `status_missing: true` (в UI/`round.py` — `[нет маркера ===STATUS===]`).
+  Прямой CDP-транспорт хода `google` (`DIALOG_GOOGLE_CDP_URL`, например
+  `http://127.0.0.1:9222`): только loopback `http://127.0.0.1:<port>` или
+  `http://localhost:<port>`, внешние хосты/`https`/не-http/путь/query
+  отклоняются до сетевого запроса (`dialog_cdp_base_ok`). При заданной
+  переменной `dialog_turn("google", …)` не зовёт opencode и не создаёт
+  `.prompt`/`.txt` в ROOT: stdlib-клиент Chrome DevTools Protocol (minimal
+  RFC 6455 поверх `socket`) делает `PUT /json/new?<encoded target>` (fallback
+  `GET`), подключается к `webSocketDebuggerUrl` (тоже loopback), раз в 0.5 с
+  в пределах таймаута шлёт `Runtime.evaluate` с `returnByValue: true`
+  (`location.href`, `document.body.innerText`); при капче/согласии (`/sorry/`,
+  `unusual traffic`, `recaptcha`, `Before you continue`, «Прежде чем перейти»)
+  сразу ошибка «Google запросил капчу или подтверждение согласия»; ждёт
+  непустой текст >= 20 символов, совпавший в двух замерах >= 1.0 с, чистит
+  `dialog_clean_text("google", raw_text)` (пустой остаток — ошибка), в
+  `finally` закрывает вкладку `GET /json/close/<id>`. Целевой URL
+  (`dialog_google_url_ok`): база `DIALOG_GOOGLE_SEARCH_BASE` (по умолчанию
+  `https://www.google.com/search`), только текст `question` (<= 1000 симв.,
+  без файлов/базы знаний) → `?q=<encoded>&udm=50`; при стандартной базе
+  разрешены только `https://www.google.com/*` и `https://*.google.com/*`,
+  `file://`, `chrome://` и чужие домены запрещены. Лог хода штатный:
+  `agent: chrome-cdp`, `model: <cdp_base>`, `exit_code: 0` или `cdp_error`;
+  сбой (включая капчу) в диалоге даёт `skipped: true` и продолжение
+  (P4.024). Отдельный Chrome запускается один раз:
+  `chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`,
+  затем `DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222`; без переменной —
+  прежний путь `opencode run --agent google-ai`. На живом Chrome + Google AI
+  Mode режим **не проверялся** (P4.016/P4.017 открыты), автотест — сценарий
+  36 `test-ui.py` на mock CDP `127.0.0.1:0`.
   Порядок по умолчанию — `DIALOG_ORDER = ("google", "deepseek", "mimo")`;
   локальный запасной `ollama` (агент `queue-readonly`, модель
   `ollama/qwen2.5-coder:14b`, метка «ollama (локально)») в него не входит и
@@ -763,7 +797,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **349 проверок**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **383 проверки**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -868,8 +902,22 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 `__DLG_*__`, `dialogStart()` собирает `payload` и добавляет `order` только
 при непустом поле; `node --check` JS — exit 0; сценарий 35: отсутствующий
 `--root` у `round.py dialog` и `ROOT` у `dialog_turn()` дают «Каталог очереди не
-найден» (exit 1 без `WinError 267`), лог хода содержит ту же ошибку;
-`check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
+найден» (exit 1 без `WinError 267`), лог хода содержит ту же ошибку; сценарий
+36: прямой CDP-транспорт хода `google` на локальном mock CDP (HTTP + WebSocket
+RFC 6455 на `127.0.0.1:0`): фильтры `dialog_cdp_base_ok` (только loopback) и
+`dialog_google_url_ok` (`https://www.google.com/*`/`*.google.com`, запрет
+`file://`/`chrome://`/чужих доменов, обрезка `q` до 1000 симв.); нормальный
+ход `dialog_turn("google", …)` возвращает очищенный текст (служебная строка
+удалена), вкладка закрыта (`/json/close/tab-1`), `/json/new` — `PUT` с
+`?q=…&udm=50`, клиентские WS-кадры маскированы, `Runtime.evaluate` с
+`returnByValue: true`, лог хода `agent: chrome-cdp` / `exit_code: 0`, в ROOT
+ни одного нового файла и opencode не вызывался; капча/`/sorry/` даёт
+`ok=False` с ошибкой про капчу, вкладка закрыта, лог `exit_code: cdp_error`;
+в `dialog_worker` ход google с капчей получает `skipped: true`, а диалог
+продолжается к deepseek; не-loopback `DIALOG_GOOGLE_CDP_URL`
+(`http://evil.example:9222`) отклоняется до сети (соединение запрещено
+подменой `socket.create_connection`); `check.cmd` — exit 0; снимок пересобран
+(`build-test-snapshot.py` — exit 0).
 Живого прогона диалога с настоящим LLM на момент волн 4–5 **не было** —
 `dialog_turn` проверялся только подменным `opencode.cmd`; поведение `--file` в
 реальном CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон

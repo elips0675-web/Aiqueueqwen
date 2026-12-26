@@ -213,7 +213,12 @@ OpenCode в режиме только чтения и раскладывает �
   инкрементальное дописывание ходов и индикатор на `/queue`, понятная ошибка
   «Каталог очереди не найден» при отсутствии `ROOT` в `round.py --root` и
   `dialog_turn()` (вместо сырого `WinError 267`, с записью в лог хода).
-  Временный каталог удаляется; всего 349 проверок.
+  Сценарий 36: прямой CDP-транспорт хода `google` на локальном mock CDP
+  (HTTP + WebSocket RFC 6455) — нормальный ответ с очисткой служебных строк,
+  закрытие вкладки и лог `agent: chrome-cdp`, капча → ошибка и `skipped: true`
+  с продолжением диалога, отказ не-loopback `DIALOG_GOOGLE_CDP_URL` до сети,
+  ноль новых файлов в `ROOT`.
+  Временный каталог удаляется; всего 383 проверки.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -584,6 +589,45 @@ deepseek/mimo/ollama (таймаут хода 420 с, `taskkill /T /F` как в
 [--include-context] [--timeout 1800] [--json]` — ждёт завершения и
 печатает транскрипт (пропуски — строкой `ПРОПУЩЕНО:`, ходы без маркера — с
 пометкой `[нет маркера ===STATUS===]`).
+
+**Прямой CDP-транспорт хода google (`DIALOG_GOOGLE_CDP_URL`).** Если задана
+переменная окружения `DIALOG_GOOGLE_CDP_URL` (например,
+`http://127.0.0.1:9222`), ход `google` в `dialog_turn()` идёт не через
+`opencode run --agent google-ai`, а напрямую в отдельном Chrome по Chrome
+DevTools Protocol: Python (только stdlib — минимальный клиент RFC 6455 поверх
+`socket`) сам открывает страницу Google AI Mode, ждёт стабилизации текста и
+кладёт очищенный ответ в историю `DIALOG`. Ни `.prompt`/`.txt` в `ROOT`, ни
+облачной квоты, ни tool calling для этого хода не нужно; при пустой переменной
+сохраняется прежний путь через `opencode run --agent google-ai`.
+Отдельный профиль Chrome с отладочным портом запускается один раз (и при
+необходимости в нём входят в Google):
+`chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`.
+Ограничения: `DIALOG_GOOGLE_CDP_URL` принимается только loopback —
+`http://127.0.0.1:<port>` или `http://localhost:<port>` (внешние хосты,
+`https`, не-http схемы, путь/query/fragment отклоняются до сетевого запроса);
+целевой URL строится из текста темы `question` (до 1000 символов, без
+содержимого файлов и базы знаний) и базы `DIALOG_GOOGLE_SEARCH_BASE` (по
+умолчанию `https://www.google.com/search`, `?q=<encoded question>&udm=50`);
+при стандартной базе разрешены только `https://www.google.com/*` и
+`https://*.google.com/*`, а `file://`, `chrome://` и чужие домены запрещены.
+Клиент делает `PUT /json/new?<encoded target>` (fallback на `GET` для старых
+Chrome), подключается к `webSocketDebuggerUrl` (тоже только loopback), раз в
+0.5 с в пределах таймаута хода вызывает `Runtime.evaluate` с
+`returnByValue: true` (`location.href` и `document.body.innerText`), при
+признаках капчи/согласия (`/sorry/`, `unusual traffic`, `recaptcha`,
+`Before you continue`, «Прежде чем перейти») сразу возвращает ошибку «Google
+запросил капчу или подтверждение согласия», ждёт непустой текст длиной >= 20
+символов, совпавший в двух замерах подряд с интервалом >= 1.0 с, и чистит его
+через `dialog_clean_text("google", raw_text)`; пустой остаток — ошибка хода.
+Созданная вкладка всегда закрывается в `finally` через
+`<cdp_base>/json/close/<id>`. Лог хода пишется штатно в `DIALOG_LOG_DIR` с
+`agent: chrome-cdp`, `model: <cdp_base>` и `exit_code: 0` или `cdp_error`; при
+сбое хода `google` (включая капчу) запись в диалоге получает `skipped: true`,
+и диалог продолжается к следующему участнику (P4.024). На живом Chrome с
+Google AI Mode этот режим **ещё не прогонялся** (P4.016/P4.017 остаются
+открытыми): автотест `test-ui.py` (сценарий 36, локальный mock CDP без
+интернета и без реального Chrome) проверяет нормальный ответ, капчу, пропуск
+хода в диалоге, закрытие вкладки, лог и отказ не-loopback URL до сети.
 
 ## Модель угроз и приватность
 

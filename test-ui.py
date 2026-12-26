@@ -103,6 +103,8 @@ def main():
     old_junk_file = os.environ.get("FAKE_JUNK_FILE")
     old_child_pid = os.environ.get("FAKE_CHILD_PID")
     old_total_timeout = os.environ.get("DIALOG_TOTAL_TIMEOUT")
+    old_cdp_url = os.environ.get("DIALOG_GOOGLE_CDP_URL")
+    old_cdp_search = os.environ.get("DIALOG_GOOGLE_SEARCH_BASE")
     # Лог аргументов фейка держим вне tmp: по нему проверяем, кого звал диалог,
     # и он не должен мешать сверке «диалог не создал ни одного файла».
     dialog_log = Path(tempfile.gettempdir()) / f"ai-queue-dialog-args-{os.getpid()}.log"
@@ -1553,6 +1555,331 @@ console.log('INCREMENTAL_OK');
         finally:
             shutil.rmtree(miss_log_dir, ignore_errors=True)
 
+        # 36. P4.037: ход google напрямую через Chrome DevTools Protocol —
+        # локальный mock CDP (HTTP + WebSocket RFC 6455) без интернета,
+        # без реального Chrome и без облачной квоты.
+        import base64 as _b64
+        import struct as _struct
+        from urllib.parse import unquote as _unquote
+
+        # 36а. Фильтры адресов: CDP только loopback, цель только Google AI Mode.
+        ok(ui.dialog_cdp_base_ok("http://127.0.0.1:9222")[:2]
+           == (True, "http://127.0.0.1:9222"),
+           "36: cdp_base_ok не принял http://127.0.0.1:9222")
+        ok(ui.dialog_cdp_base_ok("http://localhost:9222")[:2]
+           == (True, "http://localhost:9222"),
+           "36: cdp_base_ok не принял http://localhost:9222")
+        for bad_base in ("http://evil.example:9222", "https://127.0.0.1:9222",
+                         "http://127.0.0.1", "http://127.0.0.1:9222/json"):
+            b_ok, _b_norm, b_err = ui.dialog_cdp_base_ok(bad_base)
+            ok(b_ok is False and bool(b_err),
+               f"36: cdp_base_ok должен отклонить {bad_base!r}")
+        os.environ.pop("DIALOG_GOOGLE_SEARCH_BASE", None)
+        ok(ui.dialog_google_url_ok("https://www.google.com/search?q=FIFO&udm=50")
+           == (True, ""), "36: google_url_ok не принял стандартный URL")
+        ok(ui.dialog_google_url_ok("https://sub.google.com/search?q=FIFO&udm=50")[0]
+           is True, "36: google_url_ok не принял поддомен google.com")
+        for bad_url in ("file:///C:/secret.txt?q=x", "chrome://settings?q=x",
+                        "https://evil.example/search?q=x",
+                        "https://www.google.com/search?q="):
+            ok(ui.dialog_google_url_ok(bad_url)[0] is False,
+               f"36: google_url_ok должен отклонить {bad_url!r}")
+        long_q = ui.parse_qs(ui.urlsplit(
+            ui.dialog_google_target_url("я" * 1500)).query)["q"][0]
+        ok(len(long_q) == 1000,
+           f"36: вопрос в URL не обрезан до 1000 символов: {len(long_q)}")
+
+        # 36б. Mock CDP-сервер: /json/new, WebSocket Runtime.evaluate, /json/close/<id>.
+        cdp_state = {"mode": "ok"}
+        cdp_events = {"new": [], "closed": [], "evaluate": 0, "tabs": 0,
+                      "ws_masked": True, "bad": []}
+        cdp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        cdp_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        cdp_srv.bind(("127.0.0.1", 0))
+        cdp_srv.listen(16)
+        cdp_port = cdp_srv.getsockname()[1]
+        cdp_stop = threading.Event()
+
+        def _cdp_recv_exact(conn, n):
+            buf = b""
+            while len(buf) < n:
+                chunk = conn.recv(n - len(buf))
+                if not chunk:
+                    raise ConnectionError("mock CDP: соединение закрыто")
+                buf += chunk
+            return buf
+
+        def _cdp_ws_send(conn, data, opcode=1):
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            n = len(data)
+            hdr = bytearray([0x80 | (opcode & 0x0F)])
+            if n < 126:
+                hdr.append(n)
+            elif n < 65536:
+                hdr.append(126)
+                hdr += _struct.pack(">H", n)
+            else:
+                hdr.append(127)
+                hdr += _struct.pack(">Q", n)
+            conn.sendall(bytes(hdr) + data)
+
+        def _cdp_eval_page():
+            if cdp_state["mode"] == "captcha":
+                return {"url": "https://www.google.com/sorry/index?continue=test",
+                        "text": "Our systems have detected unusual traffic from your computer network."}
+            return {"url": "https://www.google.com/search?q=FIFO&udm=50",
+                    "text": ("Режим ИИ Google\n"
+                             "FIFO: первый пришёл — первый ушёл.\n"
+                             "Используйте код с осторожностью\n"
+                             "Стек: последний пришёл — первый ушёл.")}
+
+        def _cdp_handle_conn(conn):
+            try:
+                conn.settimeout(10)
+                raw = b""
+                while b"\r\n\r\n" not in raw:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    raw += chunk
+                    if len(raw) > 65536:
+                        cdp_events["bad"].append("too-big-head")
+                        return
+                head = raw.split(b"\r\n\r\n", 1)[0].decode("latin-1", errors="replace")
+                lines = head.split("\r\n")
+                method, path, _ver = lines[0].split(" ", 2)
+                hdrs = {}
+                for line in lines[1:]:
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        hdrs[k.strip().lower()] = v.strip()
+                if hdrs.get("upgrade", "").lower() == "websocket":
+                    key = hdrs.get("sec-websocket-key", "")
+                    if not key or hdrs.get("sec-websocket-version") != "13":
+                        cdp_events["bad"].append("ws-handshake")
+                        conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        return
+                    accept = _b64.b64encode(hashlib.sha1(
+                        (key + ui.WS_GUID).encode("ascii")).digest()
+                    ).decode("ascii")
+                    conn.sendall((
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii"))
+                    while not cdp_stop.is_set():
+                        try:
+                            b1, b2 = _cdp_recv_exact(conn, 2)
+                        except (ConnectionError, OSError):
+                            break
+                        opcode = b1 & 0x0F
+                        masked = bool(b2 & 0x80)
+                        if not masked:
+                            # Клиентские кадры RFC 6455 обязаны быть маскированы.
+                            cdp_events["ws_masked"] = False
+                        ln = b2 & 0x7F
+                        try:
+                            if ln == 126:
+                                ln = _struct.unpack(">H", _cdp_recv_exact(conn, 2))[0]
+                            elif ln == 127:
+                                ln = _struct.unpack(">Q", _cdp_recv_exact(conn, 8))[0]
+                            mask = _cdp_recv_exact(conn, 4) if masked else b""
+                            data = _cdp_recv_exact(conn, ln) if ln else b""
+                        except (ConnectionError, OSError):
+                            break
+                        if masked:
+                            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+                        if opcode == 8:
+                            break
+                        if opcode == 9:
+                            _cdp_ws_send(conn, data, opcode=10)
+                            continue
+                        if opcode != 1:
+                            continue
+                        try:
+                            msg = json.loads(data.decode("utf-8"))
+                        except ValueError:
+                            cdp_events["bad"].append("ws-json")
+                            continue
+                        if msg.get("method") == "Runtime.evaluate":
+                            cdp_events["evaluate"] += 1
+                            params = msg.get("params") or {}
+                            if params.get("returnByValue") is not True:
+                                cdp_events["bad"].append("returnByValue")
+                            resp = {"id": msg.get("id"), "result": {"result": {
+                                "type": "object", "value": _cdp_eval_page()}}}
+                            _cdp_ws_send(conn, json.dumps(resp, ensure_ascii=False))
+                    return
+                if path.startswith("/json/new?"):
+                    cdp_events["new"].append((method, path))
+                    cdp_events["tabs"] += 1
+                    tab_id = f"tab-{cdp_events['tabs']}"
+                    body = json.dumps({
+                        "id": tab_id,
+                        "webSocketDebuggerUrl":
+                            f"ws://127.0.0.1:{cdp_port}/devtools/page/{tab_id}",
+                    }).encode("utf-8")
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"Content-Length: " + str(len(body)).encode("ascii")
+                        + b"\r\nConnection: close\r\n\r\n" + body
+                    )
+                    return
+                if path.startswith("/json/close/"):
+                    cdp_events["closed"].append(path[len("/json/close/"):])
+                    body = b"Target is closing"
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                        b"Content-Length: " + str(len(body)).encode("ascii")
+                        + b"\r\nConnection: close\r\n\r\n" + body
+                    )
+                    return
+                cdp_events["bad"].append(f"unexpected {method} {path[:60]}")
+                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except Exception as exc:
+                cdp_events["bad"].append(f"handler {type(exc).__name__}: {exc}")
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def _cdp_accept_loop():
+            while not cdp_stop.is_set():
+                try:
+                    conn, _addr = cdp_srv.accept()
+                except OSError:
+                    break
+                threading.Thread(target=_cdp_handle_conn, args=(conn,),
+                                 daemon=True).start()
+
+        threading.Thread(target=_cdp_accept_loop, daemon=True).start()
+        cdp_base = f"http://127.0.0.1:{cdp_port}"
+        try:
+            # 36в. Нормальный ответ: очистка служебных строк, закрытие вкладки,
+            # лог хода (agent: chrome-cdp) и ноль файлов в корне очереди.
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = cdp_base
+            os.environ["DIALOG_GOOGLE_SEARCH_BASE"] = cdp_base + "/search"
+            before_cdp = snapshot()
+            dialog_log.unlink(missing_ok=True)
+            r_ok, r_text, r_err = ui.dialog_turn(
+                "google", "чем отличается FIFO-очередь от стека", [],
+                timeout=15, turn_no=61)
+            ok(r_ok is True and r_err == "",
+               f"36: CDP-ход google не прошёл: {r_ok!r} {r_err!r}")
+            expected_text = ("Режим ИИ Google\n"
+                             "FIFO: первый пришёл — первый ушёл.\n"
+                             "Стек: последний пришёл — первый ушёл.")
+            ok(r_text == expected_text
+               and "Используйте код с осторожностью" not in r_text,
+               f"36: очистка ответа CDP: {r_text!r}")
+            ok(cdp_events["closed"] == ["tab-1"],
+               f"36: вкладка CDP не закрыта: {cdp_events['closed']}")
+            ok(cdp_events["ws_masked"] is True and not cdp_events["bad"],
+               f"36: mock CDP замечания: masked={cdp_events['ws_masked']} {cdp_events['bad']}")
+            new_req = cdp_events["new"][-1] if cdp_events["new"] else ("", "")
+            new_url_dec = _unquote(new_req[1])
+            target_dec = _unquote(new_url_dec.split("?", 1)[1]) if "?" in new_url_dec else ""
+            ok(new_req[0] == "PUT"
+               and target_dec == cdp_base + "/search?q=чем отличается FIFO-очередь от стека&udm=50",
+               f"36: /json/new не с целевым URL: {new_req} -> {target_dec!r}")
+            ok(cdp_events["evaluate"] >= 2,
+               f"36: опросов Runtime.evaluate меньше двух: {cdp_events['evaluate']}")
+            cdp_logs = sorted(dlg_log_dir.glob("*_t61_google.log"))
+            ok(len(cdp_logs) == 1,
+               f"36: ожидался 1 лог хода CDP, найдено {len(cdp_logs)}")
+            if cdp_logs:
+                ltxt = cdp_logs[0].read_text(encoding="utf-8")
+                ok("agent: chrome-cdp\n" in ltxt
+                   and f"model: {cdp_base}\n" in ltxt
+                   and "exit_code: 0\n" in ltxt
+                   and expected_text in ltxt,
+                   f"36: лог хода CDP неполный: {ltxt[:500]}")
+            ok(not dialog_log.exists(),
+               "36: при CDP-ходе google вызывался opencode")
+            ok(snapshot() == before_cdp,
+               f"36: CDP-ход создал файлы в ROOT: {sorted(snapshot() ^ before_cdp)}")
+
+            # 36г. Капча/согласие: понятная ошибка, вкладка тоже закрыта.
+            cdp_state["mode"] = "captcha"
+            c_ok, c_text, c_err = ui.dialog_turn(
+                "google", "капча-тест", [], timeout=15, turn_no=62)
+            ok(c_ok is False and c_text == ""
+               and c_err == "Google запросил капчу или подтверждение согласия",
+               f"36: CDP-капча: {c_ok!r} {c_text!r} {c_err!r}")
+            ok(cdp_events["closed"] == ["tab-1", "tab-2"],
+               f"36: вкладка с капчей не закрыта: {cdp_events['closed']}")
+            cap_logs = sorted(dlg_log_dir.glob("*_t62_google.log"))
+            ok(len(cap_logs) == 1,
+               f"36: ожидался 1 лог хода с капчей, найдено {len(cap_logs)}")
+            if cap_logs:
+                captxt = cap_logs[0].read_text(encoding="utf-8")
+                ok("agent: chrome-cdp\n" in captxt
+                   and "exit_code: cdp_error\n" in captxt
+                   and "Google запросил капчу или подтверждение согласия" in captxt,
+                   f"36: лог хода с капчей неполный: {captxt[:500]}")
+
+            # 36д. В диалоге сбой google (капча) помечается skipped, а диалог
+            # продолжается к следующему участнику (deepseek через фейк opencode).
+            os.environ["FAKE_OPENCODE_MODE"] = "dialog"
+            dialog_log.unlink(missing_ok=True)
+            before_worker = snapshot()
+            st, data = req("POST", "/api/dialog/start", {
+                "question": "капча и продолжение", "maxTurns": 2,
+                "order": ["google", "deepseek"],
+            })
+            ok(st == 202, f"36: диалог с CDP google не стартовал: {st} {data}")
+            d = wait_dialog(40)
+            hist = d["history"]
+            ok(len(hist) == 2 and hist[0]["who"] == "google"
+               and hist[0]["ok"] is False and hist[0]["skipped"] is True
+               and "капчу" in hist[0]["error"],
+               f"36: ход google с капчей не помечен skipped: {hist[:1]}")
+            ok(len(hist) == 2 and hist[1]["who"] == "deepseek"
+               and hist[1]["ok"] is True
+               and d["stop_reason"] == "достигнут лимит ходов (2)",
+               f"36: диалог не продолжился к deepseek: {hist[1:2]} / {d['stop_reason']!r}")
+            ok(cdp_events["closed"] == ["tab-1", "tab-2", "tab-3"],
+               f"36: вкладка диалога не закрыта: {cdp_events['closed']}")
+            after_worker = snapshot()
+            ok(after_worker == before_worker,
+               f"36: CDP-диалог создал файлы в ROOT: {sorted(after_worker ^ before_worker)}")
+
+            # 36е. Не-loopback CDP URL отклоняется до любого сетевого запроса.
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = "http://evil.example:9222"
+            evals_before = cdp_events["evaluate"]
+            news_before = len(cdp_events["new"])
+            orig_conn = socket.create_connection
+
+            def _forbid_conn(*a, **k):
+                raise AssertionError("36: сетевое соединение до проверки loopback CDP")
+
+            socket.create_connection = _forbid_conn
+            try:
+                t0 = time.monotonic()
+                e_ok, e_text, e_err = ui.dialog_turn(
+                    "google", "внешний CDP", [], timeout=15, turn_no=63)
+                elapsed = time.monotonic() - t0
+            finally:
+                socket.create_connection = orig_conn
+            ok(e_ok is False and e_text == "" and "loopback" in e_err
+               and elapsed < 2.0,
+               f"36: не-loopback CDP не отклонён до сети: {e_ok!r} {e_text!r} "
+               f"{e_err!r} {elapsed:.2f}s")
+            ok(len(cdp_events["new"]) == news_before
+               and cdp_events["evaluate"] == evals_before,
+               "36: при не-loopback CDP был сетевой запрос")
+        finally:
+            cdp_stop.set()
+            try:
+                cdp_srv.close()
+            except OSError:
+                pass
+            os.environ.pop("DIALOG_GOOGLE_CDP_URL", None)
+            os.environ.pop("DIALOG_GOOGLE_SEARCH_BASE", None)
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
@@ -1582,7 +1909,9 @@ console.log('INCREMENTAL_OK');
             os.environ["DIALOG_LOG_DIR"] = old_dlg_log_dir
         for key, old_val in (("FAKE_JUNK_FILE", old_junk_file),
                              ("FAKE_CHILD_PID", old_child_pid),
-                             ("DIALOG_TOTAL_TIMEOUT", old_total_timeout)):
+                             ("DIALOG_TOTAL_TIMEOUT", old_total_timeout),
+                             ("DIALOG_GOOGLE_CDP_URL", old_cdp_url),
+                             ("DIALOG_GOOGLE_SEARCH_BASE", old_cdp_search)):
             if old_val is None:
                 os.environ.pop(key, None)
             else:

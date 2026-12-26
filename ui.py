@@ -2,17 +2,22 @@ from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse, urlsplit
+import base64
 import csv
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 
 ROOT = Path(os.environ.get("AI_QUEUE_ROOT") or r"D:\ai-queue").resolve()
@@ -1589,6 +1594,15 @@ DIALOG_LOG_DIR_ENV = "DIALOG_LOG_DIR"
 # лимита удаляются после записи нового лога. 0 отключает ротацию.
 DIALOG_LOG_MAX_FILES_ENV = "DIALOG_LOG_MAX_FILES"
 DIALOG_LOG_MAX_FILES = 200
+# Ход google напрямую через Chrome DevTools Protocol (внешний Chrome,
+# запущенный с --remote-debugging-port). Пусто — прежний вызов
+# `opencode run --agent google-ai`; задан loopback-URL — Python сам открывает
+# Google AI Mode в Chrome и читает ответ (без квоты и без tool calling).
+DIALOG_GOOGLE_CDP_ENV = "DIALOG_GOOGLE_CDP_URL"
+DIALOG_GOOGLE_SEARCH_BASE_ENV = "DIALOG_GOOGLE_SEARCH_BASE"
+DIALOG_GOOGLE_SEARCH_BASE_DEFAULT = "https://www.google.com/search"
+DIALOG_GOOGLE_QUESTION_MAX = 1000
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 DIALOG = {
     "running": False,
@@ -1804,6 +1818,348 @@ def dialog_clean_text(who: str, text: str) -> str:
     return cleaned.strip()
 
 
+def _host_is_google(host: str) -> bool:
+    host = (host or "").lower()
+    return host == "www.google.com" or host.endswith(".google.com")
+
+
+def dialog_cdp_base_ok(url):
+    """Проверить CDP-адрес Chrome: только http://127.0.0.1:<port> или
+    http://localhost:<port>. Возвращает (ok, нормализованный_база, ошибка)."""
+    raw = str(url or "").strip()
+    if not raw:
+        return False, "", "CDP URL не задан"
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return False, "", f"Некорректный CDP URL: {raw[:80]!r}"
+    if parts.scheme.lower() != "http":
+        return False, "", "CDP URL разрешён только по http://127.0.0.1:<port> или http://localhost:<port>"
+    host = (parts.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost"):
+        return False, "", "CDP URL разрешён только на loopback (127.0.0.1 или localhost), а не на внешний хост"
+    if port is None:
+        return False, "", "CDP URL должен явно указывать порт (например, http://127.0.0.1:9222)"
+    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+        return False, "", "CDP URL должен быть без пути, query, fragment и учётных данных"
+    return True, f"http://{host}:{port}", ""
+
+
+def dialog_google_search_base() -> str:
+    raw = (os.environ.get(DIALOG_GOOGLE_SEARCH_BASE_ENV) or "").strip()
+    base = raw or DIALOG_GOOGLE_SEARCH_BASE_DEFAULT
+    return base.rstrip("/")
+
+
+def dialog_google_target_url(question) -> str:
+    """Целевой URL Google AI Mode: только текст темы (<= 1000 симв.), без
+    содержимого файлов и базы знаний."""
+    q = str(question or "").strip()[:DIALOG_GOOGLE_QUESTION_MAX]
+    if not q:
+        raise ValueError("Пустой вопрос")
+    return dialog_google_search_base() + "?q=" + quote(q, safe="") + "&udm=50"
+
+
+def dialog_google_url_ok(url):
+    """Проверка целевого URL Google AI Mode. -> (ok, ошибка).
+    При стандартной базе разрешены только https://www.google.com/* и
+    https://*.google.com/*; file://, chrome:// и чужие домены запрещены."""
+    raw = str(url or "").strip()
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return False, "некорректный URL"
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        return False, "разрешены только http(s), запрещены file://, chrome:// и другие схемы"
+    host = (parts.hostname or "").lower()
+    if not host:
+        return False, "URL без хоста"
+    base = dialog_google_search_base()
+    try:
+        bparts = urlsplit(base)
+        bport = bparts.port
+    except ValueError:
+        return False, "некорректная база поиска"
+    bhost = (bparts.hostname or "").lower()
+    if _host_is_google(bhost):
+        if scheme != "https" or not _host_is_google(host):
+            return False, "при стандартной базе разрешены только https://www.google.com/* и https://*.google.com/*"
+    else:
+        if bhost not in ("127.0.0.1", "localhost"):
+            return False, "переопределение базы поиска разрешено только для loopback (mock-тест)"
+        if scheme not in ("http", "https") or host != bhost or parts.port != bport:
+            return False, "целевой URL не совпадает с локальной базой поиска"
+        bpath = bparts.path.rstrip("/")
+        if bpath and not (parts.path == bpath or parts.path.startswith(bpath + "/")):
+            return False, "путь URL не совпадает с локальной базой поиска"
+    q = parse_qs(parts.query).get("q", [""])[0]
+    if not q.strip():
+        return False, "в URL отсутствует вопрос q"
+    if len(q) > DIALOG_GOOGLE_QUESTION_MAX:
+        return False, f"вопрос в q длиннее {DIALOG_GOOGLE_QUESTION_MAX} символов"
+    return True, ""
+
+
+def _ws_read_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("WebSocket закрыт")
+        buf += chunk
+    return buf
+
+
+def _ws_send_frame(sock, payload: bytes, opcode: int = 1):
+    """Клиентский кадр RFC 6455: всегда с маской (требование клиента)."""
+    mask = os.urandom(4)
+    n = len(payload)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header += struct.pack(">H", n)
+    else:
+        header.append(0x80 | 127)
+        header += struct.pack(">Q", n)
+    header += mask
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def _ws_read_frame(sock):
+    b1, b2 = _ws_read_exact(sock, 2)
+    fin = bool(b1 & 0x80)
+    opcode = b1 & 0x0F
+    masked = bool(b2 & 0x80)
+    ln = b2 & 0x7F
+    if ln == 126:
+        ln = struct.unpack(">H", _ws_read_exact(sock, 2))[0]
+    elif ln == 127:
+        ln = struct.unpack(">Q", _ws_read_exact(sock, 8))[0]
+    mask = _ws_read_exact(sock, 4) if masked else b""
+    data = _ws_read_exact(sock, ln) if ln else b""
+    if masked:
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    return fin, opcode, data
+
+
+def _ws_url_ok(ws_url: str) -> bool:
+    try:
+        p = urlsplit(str(ws_url or ""))
+        port = p.port
+    except ValueError:
+        return False
+    return (p.scheme.lower() == "ws"
+            and (p.hostname or "").lower() in ("127.0.0.1", "localhost")
+            and port is not None)
+
+
+def _ws_connect(ws_url: str, timeout: float):
+    """Минимальный RFC 6455 клиент: TCP + handshake с Sec-WebSocket-Accept."""
+    p = urlsplit(ws_url)
+    host = p.hostname
+    port = p.port
+    path = p.path or "/"
+    if p.query:
+        path += "?" + p.query
+    sock = socket.create_connection((host, port), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "\r\n"
+        )
+        sock.sendall(req.encode("latin-1"))
+        raw = b""
+        while b"\r\n\r\n" not in raw:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("Chrome CDP закрыл WebSocket при handshake")
+            raw += chunk
+            if len(raw) > 65536:
+                raise ConnectionError("слишком большой ответ handshake Chrome CDP")
+        head = raw.split(b"\r\n\r\n", 1)[0].decode("latin-1", errors="replace")
+        lines = head.split("\r\n")
+        if not lines or " 101 " not in (" " + lines[0] + " "):
+            raise ConnectionError("Chrome CDP не подтвердил WebSocket: " + (lines[0] if lines else ""))
+        hdrs = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                hdrs[k.strip().lower()] = v.strip()
+        expected = base64.b64encode(
+            hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        if hdrs.get("sec-websocket-accept") != expected:
+            raise ConnectionError("Chrome CDP: неверный Sec-WebSocket-Accept")
+        return sock
+    except Exception:
+        try:
+            sock.close()
+        except OSError:
+            pass
+        raise
+
+
+def _ws_recv_text(sock, deadline):
+    """Собрать одно текстовое сообщение (с fragment/ping/pong) до deadline."""
+    parts = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        sock.settimeout(max(0.05, remaining))
+        try:
+            fin, opcode, data = _ws_read_frame(sock)
+        except socket.timeout:
+            return None
+        if opcode == 8:
+            raise ConnectionError("Chrome CDP закрыл WebSocket")
+        if opcode == 9:
+            _ws_send_frame(sock, data, 10)
+            continue
+        if opcode == 10:
+            continue
+        if opcode in (1, 2, 0):
+            parts.append(data)
+            if fin:
+                return b"".join(parts).decode("utf-8", errors="replace")
+
+
+def _cdp_http(url: str, method: str = "GET", timeout: float = 10.0):
+    req = urllib.request.Request(url, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, resp.read(1024 * 1024)
+
+
+def _cdp_wait_response(sock, req_id, deadline):
+    while True:
+        msg = _ws_recv_text(sock, deadline)
+        if msg is None:
+            return None
+        try:
+            obj = json.loads(msg)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("id") == req_id:
+            return obj
+
+
+def dialog_google_cdp_turn(question, timeout):
+    """Ход google через Chrome DevTools Protocol (stdlib, без зависимостей).
+    -> (ok, text, error). Вкладка всегда закрывается в finally."""
+    limit = float(timeout) if timeout else float(DIALOG_TURN_TIMEOUT)
+    deadline = time.monotonic() + max(1.0, limit)
+    raw_base = (os.environ.get(DIALOG_GOOGLE_CDP_ENV) or "").strip()
+    ok_base, cdp_base, base_err = dialog_cdp_base_ok(raw_base)
+    if not ok_base:
+        return False, "", base_err
+    try:
+        target_url = dialog_google_target_url(question)
+    except ValueError as exc:
+        return False, "", str(exc)
+    ok_url, url_err = dialog_google_url_ok(target_url)
+    if not ok_url:
+        return False, "", "Недопустимый URL Google AI Mode: " + url_err
+    tab_id = ""
+    ws = None
+    try:
+        new_path = "/json/new?" + quote(target_url, safe="")
+        remaining = max(1.0, deadline - time.monotonic())
+        try:
+            status, body = _cdp_http(cdp_base + new_path, method="PUT",
+                                     timeout=min(10.0, remaining))
+        except (OSError, urllib.error.URLError):
+            # Старые версии Chrome принимают только GET /json/new?...
+            status, body = _cdp_http(cdp_base + new_path, method="GET",
+                                     timeout=min(10.0, remaining))
+        if status != 200:
+            return False, "", f"Chrome CDP /json/new вернул HTTP {status}"
+        try:
+            info = json.loads(body.decode("utf-8", errors="replace"))
+        except ValueError:
+            return False, "", "Chrome CDP /json/new вернул не JSON"
+        if not isinstance(info, dict):
+            return False, "", "Chrome CDP /json/new вернул не объект"
+        tab_id = str(info.get("id") or "")
+        ws_url = str(info.get("webSocketDebuggerUrl") or "")
+        if not tab_id or not _ws_url_ok(ws_url):
+            return False, "", "Chrome CDP /json/new не вернул loopback webSocketDebuggerUrl"
+        remaining = max(1.0, deadline - time.monotonic())
+        ws = _ws_connect(ws_url, min(10.0, remaining))
+        req_id = 0
+        stable_text = None
+        stable_at = 0.0
+        while True:
+            if dialog_stop_requested():
+                return False, "", "остановлено вручную"
+            if time.monotonic() >= deadline:
+                return False, "", f"ход Режим ИИ Google (Chrome CDP) не завершился за {limit:g} с"
+            req_id += 1
+            expr = "(() => ({url: location.href, text: document.body ? document.body.innerText : ''}))()"
+            payload = json.dumps({
+                "id": req_id, "method": "Runtime.evaluate",
+                "params": {"expression": expr, "returnByValue": True},
+            }).encode("utf-8")
+            _ws_send_frame(ws, payload)
+            resp = _cdp_wait_response(ws, req_id, deadline)
+            if resp is None:
+                return False, "", f"ход Режим ИИ Google (Chrome CDP) не завершился за {limit:g} с"
+            if resp.get("error"):
+                return False, "", "Chrome CDP Runtime.evaluate: " + str(resp.get("error"))[:200]
+            val = ((resp.get("result") or {}).get("result") or {}).get("value")
+            if not isinstance(val, dict):
+                val = {}
+            page_url = str(val.get("url") or "")
+            raw_text = str(val.get("text") or "")
+            low_url = page_url.lower()
+            low_text = raw_text.lower()
+            if ("/sorry/" in low_url or "unusual traffic" in low_text
+                    or "recaptcha" in low_text or "before you continue" in low_text
+                    or "прежде чем перейти" in low_text):
+                return False, "", "Google запросил капчу или подтверждение согласия"
+            now = time.monotonic()
+            if len(raw_text.strip()) >= 20:
+                # Два замера подряд с интервалом >= 1.0 с совпадают.
+                if stable_text is not None and raw_text == stable_text and now - stable_at >= 1.0:
+                    cleaned = dialog_clean_text("google", raw_text)
+                    if not cleaned:
+                        return False, "", "пустой ответ Google AI Mode после очистки служебных строк"
+                    return True, cleaned, ""
+                if stable_text is None or raw_text != stable_text:
+                    stable_text = raw_text
+                    stable_at = now
+            else:
+                stable_text = None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False, "", f"ход Режим ИИ Google (Chrome CDP) не завершился за {limit:g} с"
+            time.sleep(min(0.5, remaining))
+    except (OSError, ValueError, ConnectionError) as exc:
+        return False, "", f"Chrome CDP: {exc}"
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except OSError:
+                pass
+        if tab_id:
+            try:
+                _cdp_http(cdp_base + "/json/close/" + quote(tab_id, safe=""),
+                          method="GET", timeout=3.0)
+            except Exception:
+                pass
+
+
 def dialog_prompt(who: str, question: str, history,
                   context_text: str = "") -> str:
     # P4.036: вводная и роли — компактный английский, ответ и заголовки — русские.
@@ -1898,6 +2254,33 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
     err = ""
     error_msg = ""
     tmp_path = ""
+    cdp_env = (os.environ.get(DIALOG_GOOGLE_CDP_ENV) or "").strip()
+    if who == "google" and cdp_env:
+        # Ход google напрямую через Chrome DevTools Protocol: без opencode,
+        # без tool calling, без .prompt/.txt-файлов и без записи в ROOT.
+        # Штатный finally-лог хода сохраняется (agent=chrome-cdp).
+        _, cdp_model, _ = dialog_cdp_base_ok(cdp_env)
+        agent = "chrome-cdp"
+        model = cdp_model or cdp_env
+        try:
+            if dialog_stop_requested():
+                error_msg = "остановлено вручную"
+                return False, "", error_msg
+            ok_cdp, text_cdp, err_cdp = dialog_google_cdp_turn(
+                question, timeout=limit)
+            if ok_cdp:
+                exit_code = 0
+                out = text_cdp
+                return True, text_cdp, ""
+            exit_code = "cdp_error"
+            err = err_cdp
+            error_msg = err_cdp
+            return False, "", error_msg
+        finally:
+            write_dialog_log(
+                turn_no, who, agent, model, time.monotonic() - started,
+                exit_code, prompt, out, err, error_msg,
+            )
     try:
         # P4.020: стоп мог прийти между проверкой в worker и стартом хода.
         if dialog_stop_requested():
