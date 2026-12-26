@@ -25,6 +25,28 @@ QUARANTINE = ROOT / "quarantine"
 ALLOWED_DIRS = {ROOT / "verdicts", ROOT / "prompts", ROOT / "logs", ROOT / "done", ROOT / "inbox", ROOT / "failed"}
 HOST, PORT = "127.0.0.1", 8765
 MAX_BODY_BYTES = 5 * 1024 * 1024
+# P4.005: заголовки безопасности всех ответов UI-сервера. CSP разрешает только
+# собственный origin (без сторонних источников); inline-скрипты/стили и
+# onclick-обработчики экранов требуют 'unsafe-inline', а stored XSS закрывается
+# экранированием esc()/textContent на клиенте. nosniff запрещает браузеру
+# угадывать тип JSON/текста как HTML.
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+SECURITY_HEADERS = (
+    ("Content-Security-Policy", CSP_POLICY),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+)
 SAVE_LOCK = threading.Lock()
 JOB_LOCK = threading.Lock()
 # FIFO-очередь фоновых задач (P3.013): при занятой задаче новый запуск не
@@ -60,6 +82,67 @@ def avoid_reserved(name: str) -> str:
     if name.split(".", 1)[0].upper() in WIN_RESERVED:
         return name + "_"
     return name
+
+# P4.012: общий JS обоих экранов (очистка вставленного текста и работа с
+# буфером обмена) — одна строковая константа; __NOTE__ заменяется на функцию
+# вывода сообщения конкретного экрана (setMsg в архиве, setOut в очереди).
+COMMON_PASTE_JS = """
+function cleanPastedText(raw, stats){
+  let text = String(raw == null ? '' : raw);
+  text = text.split('\\r\\n').join('\\n').split('\\r').join('\\n');
+  const lines = text.split('\\n');
+  const kept = [];
+  let removed = 0;
+  for (const line of lines){
+    const norm = line.trim().toLowerCase();
+    if (norm === 'используйте код с осторожностью.' || norm === 'используйте код с осторожностью' ||
+        norm === 'use code with caution.' || norm === 'use code with caution'){
+      removed++;
+      continue;
+    }
+    kept.push(line);
+  }
+  const outLines = [];
+  let blankRun = 0;
+  for (const line of kept){
+    if (line.trim() === ''){
+      blankRun++;
+      if (blankRun <= 2) outLines.push(line);
+    } else {
+      blankRun = 0;
+      outLines.push(line);
+    }
+  }
+  if (stats) stats.removedServiceLines = removed;
+  return outLines.join('\\n').trim();
+}
+
+function clearBody(){
+  const el = document.getElementById('body');
+  el.value = '';
+  el.focus();
+}
+
+async function pasteFromClipboard(){
+  const body = document.getElementById('body');
+  let raw;
+  try {
+    raw = await navigator.clipboard.readText();
+  } catch (e) {
+    __NOTE__('Не удалось прочитать буфер обмена. Вставьте текст вручную через Ctrl+V.');
+    return;
+  }
+  const stats = {removedServiceLines: 0};
+  const text = cleanPastedText(raw, stats);
+  if (!text){
+    __NOTE__('Буфер обмена пуст.');
+    return;
+  }
+  body.value = text;
+  body.focus();
+  __NOTE__('Вставлено из буфера: ' + text.length + ' симв., удалено служебных строк: ' + stats.removedServiceLines + '.');
+}
+"""
 
 HTML_ARCHIVE = """<!doctype html>
 <html lang="ru">
@@ -282,7 +365,7 @@ let DETAIL_CACHE = {};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const verClass = t => {
   if (!t) return 'b-other';
-  t = String(t).trim();
+  t = String(t).trim().toUpperCase();
   if (t.startsWith('ПРИНЯТЬ'))   return 'b-accept';
   if (t.startsWith('УТОЧНИТЬ'))  return 'b-clarify';
   if (t.startsWith('ОТКЛОНИТЬ')) return 'b-reject';
@@ -358,61 +441,7 @@ async function dialogStop(){
   } catch (e) { setMsg('Диалог: ' + e.message); }
 }
 
-function cleanPastedText(raw, stats){
-  let text = String(raw == null ? '' : raw);
-  text = text.split('\\r\\n').join('\\n').split('\\r').join('\\n');
-  const lines = text.split('\\n');
-  const kept = [];
-  let removed = 0;
-  for (const line of lines){
-    const norm = line.trim().toLowerCase();
-    if (norm === 'используйте код с осторожностью.' || norm === 'используйте код с осторожностью' ||
-        norm === 'use code with caution.' || norm === 'use code with caution'){
-      removed++;
-      continue;
-    }
-    kept.push(line);
-  }
-  const outLines = [];
-  let blankRun = 0;
-  for (const line of kept){
-    if (line.trim() === ''){
-      blankRun++;
-      if (blankRun <= 2) outLines.push(line);
-    } else {
-      blankRun = 0;
-      outLines.push(line);
-    }
-  }
-  if (stats) stats.removedServiceLines = removed;
-  return outLines.join('\\n').trim();
-}
-
-function clearBody(){
-  const el = document.getElementById('body');
-  el.value = '';
-  el.focus();
-}
-
-async function pasteFromClipboard(){
-  const body = document.getElementById('body');
-  let raw;
-  try {
-    raw = await navigator.clipboard.readText();
-  } catch (e) {
-    setMsg('Не удалось прочитать буфер обмена. Вставьте текст вручную через Ctrl+V.');
-    return;
-  }
-  const stats = {removedServiceLines: 0};
-  const text = cleanPastedText(raw, stats);
-  if (!text){
-    setMsg('Буфер обмена пуст.');
-    return;
-  }
-  body.value = text;
-  body.focus();
-  setMsg('Вставлено из буфера: ' + text.length + ' симв., удалено служебных строк: ' + stats.removedServiceLines + '.');
-}
+__COMMON_PASTE_JS__
 
 function fillProjectSelect(){
   const el = document.getElementById('project');
@@ -532,7 +561,7 @@ async function openDetail(i){
     </div>`;
   }
   const lastOc = r.opencode && r.opencode.length ? r.opencode[r.opencode.length - 1] : null;
-  if (lastOc && String(lastOc.verdict || '').trim().startsWith('ПРИНЯТЬ')){
+  if (lastOc && String(lastOc.verdict || '').trim().toUpperCase().startsWith('ПРИНЯТЬ')){
     html += `<div class="row" style="margin-bottom:8px">
       <button class="act" onclick="exportQuarantine(${i})">Экспорт в карантин</button>
     </div>`;
@@ -730,7 +759,7 @@ loadArchive();
 </script>
 </body>
 </html>
-"""
+""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setMsg"))
 
 HTML_QUEUE = """<!doctype html>
 <html lang="ru">
@@ -773,61 +802,7 @@ HTML_QUEUE = """<!doctype html>
 let pollTimer = null;
 function setOut(text){ document.getElementById('out').textContent = text || ''; }
 
-function cleanPastedText(raw, stats){
-  let text = String(raw == null ? '' : raw);
-  text = text.split('\\r\\n').join('\\n').split('\\r').join('\\n');
-  const lines = text.split('\\n');
-  const kept = [];
-  let removed = 0;
-  for (const line of lines){
-    const norm = line.trim().toLowerCase();
-    if (norm === 'используйте код с осторожностью.' || norm === 'используйте код с осторожностью' ||
-        norm === 'use code with caution.' || norm === 'use code with caution'){
-      removed++;
-      continue;
-    }
-    kept.push(line);
-  }
-  const outLines = [];
-  let blankRun = 0;
-  for (const line of kept){
-    if (line.trim() === ''){
-      blankRun++;
-      if (blankRun <= 2) outLines.push(line);
-    } else {
-      blankRun = 0;
-      outLines.push(line);
-    }
-  }
-  if (stats) stats.removedServiceLines = removed;
-  return outLines.join('\\n').trim();
-}
-
-function clearBody(){
-  const el = document.getElementById('body');
-  el.value = '';
-  el.focus();
-}
-
-async function pasteFromClipboard(){
-  const body = document.getElementById('body');
-  let raw;
-  try {
-    raw = await navigator.clipboard.readText();
-  } catch (e) {
-    setOut('Не удалось прочитать буфер обмена. Вставьте текст вручную через Ctrl+V.');
-    return;
-  }
-  const stats = {removedServiceLines: 0};
-  const text = cleanPastedText(raw, stats);
-  if (!text){
-    setOut('Буфер обмена пуст.');
-    return;
-  }
-  body.value = text;
-  body.focus();
-  setOut('Вставлено из буфера: ' + text.length + ' симв., удалено служебных строк: ' + stats.removedServiceLines + '.');
-}
+__COMMON_PASTE_JS__
 
 async function refresh() {
   const r = await fetch('/api/state');
@@ -946,7 +921,7 @@ refresh();
 </script>
 </body>
 </html>
-"""
+""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setOut"))
 
 
 def allowed_origins():
@@ -963,9 +938,11 @@ def sanitize_project(name: str) -> str:
 
 
 def parse_date_key(key: str):
+    # P4.007: ключ даты — реальная дата ДДММГГ, а не просто 6 цифр
+    # («999999» и «310226» не проходят).
     try:
-        return datetime.strptime(key, "%d%m%y")
-    except ValueError:
+        return datetime.strptime(str(key if key is not None else "").strip(), "%d%m%y")
+    except (TypeError, ValueError):
         return None
 
 
@@ -1019,7 +996,7 @@ def resolve_project_dir(project: str, date_key=None) -> Path:
         raise ValueError("Пустой проект")
     if date_key:
         dk = str(date_key).strip()
-        if not DATE_KEY_RE.match(dk):
+        if not DATE_KEY_RE.match(dk) or parse_date_key(dk) is None:
             raise ValueError("Некорректный ключ даты архива")
         return ARCHIVE / dk / "Проекты" / project
     matches = [(archive_date_sort_key(dk), pdir) for dk, pdir in iter_project_dirs() if pdir.name == project]
@@ -1855,6 +1832,17 @@ def first_line(text: str) -> str:
     return ""
 
 
+def verdict_first_line(text: str) -> str:
+    """P4.008: нормализованная первая строка вердикта для карантина.
+
+    Правило: из текста убираются BOM (U+FEFF), у первой непустой строки
+    снимаются пробелы по краям, регистр приводится к верхнему
+    («Принять», « принять » → «ПРИНЯТЬ»). В карантин экспортируются только
+    вердикты, у которых эта строка начинается с «ПРИНЯТЬ».
+    """
+    return first_line(str(text or "").replace("\ufeff", "")).upper()
+
+
 def nonempty_file(path: Path) -> bool:
     try:
         return path.is_file() and path.stat().st_size > 0
@@ -2324,7 +2312,8 @@ def export_quarantine(project, date_key, round_no, base, confirmed: bool):
     if not verdict_file:
         raise ValueError("Вердикт не найден")
     verdict_text = read_text(verdict_file) or ""
-    if not first_line(verdict_text).startswith("ПРИНЯТЬ"):
+    verdict_head = verdict_first_line(verdict_text)
+    if not verdict_head.startswith("ПРИНЯТЬ"):
         raise ValueError("В карантин экспортируются только итоги ПРИНЯТЬ")
     try:
         input_bytes = input_path.read_bytes()
@@ -2349,7 +2338,7 @@ def export_quarantine(project, date_key, round_no, base, confirmed: bool):
         rel_link = os.path.relpath(verdict_file, target.parent).replace(os.sep, "/")
         round_field = str(n) if n is not None else "плоская схема"
         card = (
-            f"# Карантин — {proj_dir.name} — {first_line(verdict_text)}\n\n"
+            f"# Карантин — {proj_dir.name} — {verdict_head}\n\n"
             f"- Дата: {date_label(dk)}\n"
             f"- Проект: {proj_dir.name}\n"
             f"- Раунд: {round_field}\n"
@@ -2369,6 +2358,13 @@ def export_quarantine(project, date_key, round_no, base, confirmed: bool):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def end_headers(self):
+        # P4.005: заголовки безопасности добавляются к каждому ответу
+        # (JSON, HTML, ошибки/404), в том числе к send_error.
+        for name, value in SECURITY_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
+
     def _send_json(self, code: int, obj):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -2495,6 +2491,12 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _route_post(self):
+        # P4.005: межсайтовые POST (Fetch Metadata браузера) отклоняются;
+        # same-origin UI и не-браузерные клиенты без заголовка допускаются.
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            self._send_json(403, {"message": "Недопустимый Sec-Fetch-Site"})
+            return
         origin = (self.headers.get("Origin") or "").strip().rstrip("/")
         if origin and origin not in allowed_origins():
             self._send_json(403, {"message": "Недопустимый Origin"})
@@ -2503,8 +2505,17 @@ class Handler(BaseHTTPRequestHandler):
         if ctype != "application/json":
             self._send_json(415, {"message": "Ожидается Content-Type: application/json"})
             return
+        # P4.005: chunked-тело и POST без Content-Length не читаются как 0
+        # (иначе запрос с телом молча трактовался бы как пустой) — 411.
+        if (self.headers.get("Transfer-Encoding") or "").strip():
+            self._send_json(411, {"message": "Требуется Content-Length: Transfer-Encoding не поддерживается"})
+            return
+        cl_raw = self.headers.get("Content-Length")
+        if cl_raw is None:
+            self._send_json(411, {"message": "Требуется Content-Length"})
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            length = int(cl_raw)
         except ValueError:
             self._send_json(400, {"message": "Некорректный Content-Length"})
             return

@@ -49,14 +49,25 @@ OpenCode в режиме только чтения и раскладывает �
   `logs\` по `-LogMaxFiles`; работает во временном каталоге и не вызывает LLM.
 - `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
   `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
-  коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
+  коды 200/202/400/403/404/409/411/413/415/500, чужой `Origin` и чужой `Host`,
   фоновые задачи и `/api/job`, раунды, анализы по раундам, карантин,
   зарезервированные имена Windows, подбор лога по суффиксу, убийство дерева
   процессов при таймауте `run_feed`, облегчённый и постраничный
   `/api/archive` с `/api/archive/detail`, `node --check` JS обоих экранов,
   непарная `"` в начале `verdict_short` не склеивает строки `state.tsv`
   (`QUOTE_NONE` в `read_state`), ротация логов диалога по
-  `DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`; временный каталог удаляется.
+  `DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`. Сценарии волны 3: заголовки
+  безопасности всех ответов (`Content-Security-Policy` без сторонних
+  источников, `X-Content-Type-Options: nosniff`), `Sec-Fetch-Site`
+  `cross-site`/`same-site` → 403, chunked-тело и POST без `Content-Length` →
+  411 (сырой сокет), stored XSS в вердикте (`<script>`/`<img onerror>`) не
+  исполняется и не попадает сырым в HTML (`esc`/`pre` в Node, `textContent`
+  в очереди), `dateKey` `999999`/`321226`/`310226` → 400 без создания папки,
+  карантин нормализует первую строку вердикта («Принять» с BOM → «ПРИНЯТЬ»),
+  `round.py`: `step --help`/`chat --help` с `--from-clipboard`/`--timeout`,
+  таймаут `_wait_job` на фейковом `ui`, `step --from-clipboard` и
+  `chat --model … --from-clipboard` без LLM, общий `COMMON_PASTE_JS` в обоих
+  экранах без дублей функций. Временный каталог удаляется; всего 227 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: агент `queue-readonly` (только
@@ -77,7 +88,14 @@ OpenCode в режиме только чтения и раскладывает �
   `D:\ai-queue`, переопределяется `AI_QUEUE_ROOT`.
   Все записи файлов атомарные (tmp + `os.replace`), запросы с чужим `Host`
   отклоняются (403, защита от DNS-rebinding), необработанная ошибка
-  обработчика возвращает 500 JSON, а не обрыв соединения.
+  обработчика возвращает 500 JSON, а не обрыв соединения. Все ответы
+  (HTML, JSON, ошибки) несут заголовки безопасности: CSP только с `'self'`
+  (inline-скрипты/стили экранов разрешены `'unsafe-inline'`, `object-src
+  'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self'`),
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`. Общий JS обоих экранов (`cleanPastedText`,
+  `clearBody`, `pasteFromClipboard`) живёт в одной константе `COMMON_PASTE_JS`
+  и подставляется в `HTML_ARCHIVE`/`HTML_QUEUE` (сообщения — `setMsg`/`setOut`).
 - `round.py` — тонкая CLI-обёртка над функциями `ui.py` (`save_round_prompt`,
   `start_round_run`, `round_result`, `save_round_analysis`,
   `sync_archive_from_queue`): `step` сохраняет
@@ -88,6 +106,12 @@ OpenCode в режиме только чтения и раскладывает �
   `sync` раскладывает вердикты/промты/логи консольного прогона `feed.ps1`
   в `Анализ\` — то же, что кнопка «Обновить» в интерфейсе, но из консоли
   (P3.012): `python round.py --root <корень> sync [--json]`.
+  `step` принимает `--timeout <сек>` (предел ожидания `_wait_job`, по умолчанию
+  1800 с; по истечении — ошибка и exit 1) и источник текста `--text-file` или
+  `--from-clipboard` (обязательно одно из двух); `chat --model <модель>` тоже
+  понимает `--from-clipboard` (текст анализа из буфера обмена через
+  `clipboard_get()`, без `--model` флаг отклоняется); флаг
+  `--from-clipboard` взаимоисключающий с `--text-file`.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -164,10 +188,16 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
 `last_output` — итог предыдущей завершённой задачи (пока идёт следующая).
 Все `POST` требуют
 `Content-Type: application/json` (иначе 415), тело не больше 5 МБ (иначе 413);
-переданный `Origin` допускается только `http://127.0.0.1:8765` или
+`Transfer-Encoding` (chunked) или отсутствие `Content-Length` у `POST` — 411
+(тело не читается как пустое). Переданный `Sec-Fetch-Site` допускается только
+`same-origin` или `none` (иначе 403 — межсайтовый POST из браузера
+отклоняется; клиенты без заголовка, например curl, проходят). Переданный
+`Origin` допускается только `http://127.0.0.1:8765` или
 `http://localhost:8765` (иначе 403); переданный `Host` — только
 `127.0.0.1:8765` или `localhost:8765` (иначе 403, защита от DNS-rebinding);
-необработанная ошибка обработчика — 500 JSON.
+необработанная ошибка обработчика — 500 JSON. `dateKey` в API раундов и
+карантина — реальная дата `ДДММГГ` (`parse_date_key`: `999999`/`310226` →
+400, папка в `Анализ\` не создаётся).
 
 - `POST /api/archive/save` (`project`, `slug`, `text`, `run`) — сохранить `.txt`
   в `Анализ\<ДДММГГ>\Проекты\<проект>\Вход` и `inbox\`, затем `state.tsv`:
@@ -196,7 +226,10 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
   `confirm: true`) — карточка карантина
   `quarantine\<SHA-256 входа>.md` только для вердикта `ПРИНЯТЬ` (ссылка на
-  `.verdict.txt`, дата, проект, раунд, SHA-256 входа); без `confirm: true` —
+  `.verdict.txt`, дата, проект, раунд, SHA-256 входа); первая строка вердикта
+  нормализуется (`verdict_first_line`: снимаются BOM и пробелы по краям,
+  регистр переводится в верхний, «Принять»/« принять » → «ПРИНЯТЬ») и в этом
+  виде проверяется и попадает в заголовок карточки; без `confirm: true` —
   400, не `ПРИНЯТЬ` — 400, повтор по SHA-256 — 409 без новой карточки.
 - `GET /api/state`, `POST /api/save`, `POST /api/run` — очередь: `run: true` и
   `/api/run` работают так же фоново (202/409), `run: false` синхронно

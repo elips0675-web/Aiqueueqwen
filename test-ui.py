@@ -4,12 +4,15 @@
 Запуск: python -B test-ui.py
 Ничего не меняет в рабочем корне очереди; по завершении удаляет временный каталог.
 """
+import contextlib
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -135,6 +138,28 @@ def main():
                 return status, json.loads(raw.decode("utf-8"))
             except ValueError:
                 return status, raw.decode("utf-8", errors="replace")
+
+        def raw_http(raw_request, timeout=30):
+            # Сырой HTTP по сокету: для 411 (POST без Content-Length / chunked)
+            # и проверки заголовков безопасности ответов.
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
+                sock.sendall(raw_request)
+                chunks = []
+                while True:
+                    part = sock.recv(65536)
+                    if not part:
+                        break
+                    chunks.append(part)
+            raw = b"".join(chunks)
+            head, _sep, body = raw.partition(b"\r\n\r\n")
+            head_lines = head.split(b"\r\n")
+            status = int(head_lines[0].split()[1])
+            hdrs = {}
+            for line in head_lines[1:]:
+                if b":" in line:
+                    key, value = line.split(b":", 1)
+                    hdrs[key.strip().lower().decode("latin-1")] = value.strip().decode("latin-1")
+            return status, hdrs, body
 
         def wait_job(timeout=90):
             # Без ok(): число опросов /api/job плавает, и счётчик проверок
@@ -706,6 +731,250 @@ def main():
            "в разложенном вердикте нет ожидаемого итога")
         synced_log = synced_verdict.with_name(cli_in.stem + ".log")
         ok(synced_log.is_file(), f"round.py sync не разложил лог: {synced_log}")
+
+        # 22. P4.005: заголовки безопасности, Sec-Fetch-Site, 411 на POST без
+        # Content-Length/chunked, stored XSS в вердикте не исполняется
+        host = f"127.0.0.1:{port}"
+        for path in ("/", "/queue", "/api/state", "/api/nope"):
+            st, hdrs, _body = raw_http(
+                f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            csp = hdrs.get("content-security-policy", "")
+            ok(st in (200, 404), f"P4.005 GET {path}: статус {st}")
+            ok("default-src 'self'" in csp and "script-src 'self'" in csp
+               and "style-src 'self'" in csp, f"P4.005 CSP {path}: {csp!r}")
+            ok("http://" not in csp and "https://" not in csp and "*" not in csp,
+               f"P4.005 CSP {path} содержит сторонние источники: {csp!r}")
+            ok("object-src 'none'" in csp and "base-uri 'none'" in csp
+               and "frame-ancestors 'none'" in csp, f"P4.005 CSP {path} неполный: {csp!r}")
+            ok(hdrs.get("x-content-type-options") == "nosniff",
+               f"P4.005 nosniff {path}: {hdrs.get('x-content-type-options')!r}")
+        inbox_before = {p.name for p in (tmp / "inbox").glob("*.txt")}
+        st, _ = req("POST", "/api/save", {"slug": "sfs-evil", "text": "x", "run": False},
+                    {"Sec-Fetch-Site": "cross-site"})
+        ok(st == 403, f"P4.005 Sec-Fetch-Site cross-site: ожидался 403, получен {st}")
+        ok({p.name for p in (tmp / "inbox").glob("*.txt")} == inbox_before,
+           "P4.005 cross-site POST создал файл в inbox")
+        st, _ = req("POST", "/api/dialog/stop", {}, {"Sec-Fetch-Site": "same-site"})
+        ok(st == 403, f"P4.005 Sec-Fetch-Site same-site: ожидался 403, получен {st}")
+        st, _ = req("POST", "/api/save", {"slug": "sfs-ok", "text": "ok", "run": False},
+                    {"Sec-Fetch-Site": "same-origin"})
+        ok(st == 200 and list((tmp / "inbox").glob("*__sfs-ok.txt")),
+           f"P4.005 Sec-Fetch-Site same-origin: ожидался 200, получен {st}")
+        st, _ = req("POST", "/api/save", {"slug": "sfs-none", "text": "ok", "run": False},
+                    {"Sec-Fetch-Site": "none"})
+        ok(st == 200 and list((tmp / "inbox").glob("*__sfs-none.txt")),
+           f"P4.005 Sec-Fetch-Site none: ожидался 200, получен {st}")
+        xss_body = json.dumps({"slug": "chunked-evil", "text": "x", "run": False}).encode("utf-8")
+        chunked = (
+            f"POST /api/save HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n"
+            f"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            f"{len(xss_body):x}\r\n".encode("ascii") + xss_body + b"\r\n0\r\n\r\n"
+        )
+        st, hdrs, _ = raw_http(chunked)
+        ok(st == 411, f"P4.005 chunked POST: ожидался 411, получен {st}")
+        ok(hdrs.get("x-content-type-options") == "nosniff", "P4.005 ответ 411 без nosniff")
+        nocl = (
+            f"POST /api/save HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n"
+            f"Connection: close\r\n\r\n".encode("ascii") + xss_body
+        )
+        st, _, _ = raw_http(nocl)
+        ok(st == 411, f"P4.005 POST с телом без Content-Length: ожидался 411, получен {st}")
+        ok(not list((tmp / "inbox").glob("*chunked-evil.txt")), "P4.005 411-запрос создал файл")
+        stop_body = b"{}"
+        raw_ok = (
+            f"POST /api/round/prompt HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(stop_body)}\r\nConnection: close\r\n\r\n".encode("ascii") + stop_body
+        )
+        st, _, _ = raw_http(raw_ok)
+        ok(st == 400, f"P4.005 сырой POST с Content-Length: ожидался 400 (пустой текст), получен {st}")
+        xss = '<script>window.__xss=1</script><img src=x onerror="window.__xss=2">'
+        xss_dir = (tmp / "Анализ" / today / "Проекты" / "Ai queue"
+                   / "Вердикт opencode" / "2")
+        xss_dir.mkdir(parents=True, exist_ok=True)
+        (xss_dir / "1.verdict.txt").write_text(xss + " — вердикт\n", encoding="utf-8", newline="\n")
+        st, arch = req("GET", "/api/archive")
+        xrow = next((r for r in arch["rows"]
+                     if r["project"] == "Ai queue" and r["round"] == 2 and r["base"] == "1"), None)
+        ok(st == 200 and xrow is not None, f"P4.005 XSS-строка не попала в архив: {st}")
+        ok(xrow is not None and any(xss in (o.get("text") or "") for o in xrow["opencode"]),
+           "P4.005 XSS-вердикт не сохранился как данные")
+        st, det = req("GET", "/api/archive/detail?project=" + quote("Ai queue")
+                      + "&dateKey=" + today + "&round=2&base=1")
+        ok(st == 200 and any(xss in (o.get("text") or "") for o in det["row"]["opencode"]),
+           f"P4.005 XSS-вердикт в detail: {st}")
+        for path in ("/", "/queue"):
+            st, _hdrs, page = raw_http(
+                f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            ok(st == 200 and xss.encode("utf-8") not in page and b"<script>window.__xss" not in page,
+               f"P4.005 {path} встроил XSS-вердикт в HTML")
+        if node:
+            esc_line = next(l for l in ui.HTML_ARCHIVE.splitlines() if l.startswith("const esc = "))
+            pre_line = next(l for l in ui.HTML_ARCHIVE.splitlines() if l.startswith("const pre = "))
+            xss_js = (
+                esc_line + "\n" + pre_line + "\n"
+                "const out = pre(process.env.XSS_PAYLOAD || '');\n"
+                "if (/<script|<img|onerror=\"/i.test(out)) { console.error(out); process.exit(2); }\n"
+                "console.log(out);\n"
+            )
+            r_xss = subprocess.run([node, "-e", xss_js], capture_output=True, text=True,
+                                   encoding="utf-8", env={**os.environ, "XSS_PAYLOAD": xss})
+            ok(r_xss.returncode == 0 and "&lt;script&gt;" in r_xss.stdout
+               and "&lt;img" in r_xss.stdout,
+               f"P4.005 esc()/pre() не экранируют XSS: {r_xss.returncode} {r_xss.stderr} {r_xss.stdout[:200]}")
+            queue_scripts = "\n".join(re.findall(r"<script>(.*?)</script>", ui.HTML_QUEUE, re.S))
+            queue_inner = queue_scripts.replace("tb.innerHTML = '';", "")
+            ok(queue_scripts and "innerHTML" not in queue_inner
+               and "textContent = row[k]" in ui.HTML_QUEUE,
+               "P4.005 очередь выводит данные state.tsv не через textContent")
+        else:
+            queue_scripts = "\n".join(re.findall(r"<script>(.*?)</script>", ui.HTML_QUEUE, re.S))
+            queue_inner = queue_scripts.replace("tb.innerHTML = '';", "")
+            ok("const esc =" in ui.HTML_ARCHIVE and "const pre =" in ui.HTML_ARCHIVE
+               and "innerHTML" not in queue_inner,
+               "P4.005 экранирование archive/queue не найдено")
+
+        # 23. P4.006: round.py — таймаут _wait_job и --from-clipboard для step/chat
+        import round as round_mod
+        help_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        r_help = subprocess.run([sys.executable, "-B", str(HERE / "round.py"), "step", "--help"],
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=help_env)
+        ok(r_help.returncode == 0 and "--from-clipboard" in r_help.stdout
+           and "--timeout" in r_help.stdout,
+           f"P4.006 round.py step --help: {r_help.returncode} {r_help.stderr} {r_help.stdout[:300]}")
+        r_help2 = subprocess.run([sys.executable, "-B", str(HERE / "round.py"), "chat", "--help"],
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", env=help_env)
+        ok(r_help2.returncode == 0 and "--from-clipboard" in r_help2.stdout,
+           f"P4.006 round.py chat --help: {r_help2.returncode} {r_help2.stderr} {r_help2.stdout[:300]}")
+        r_bad = subprocess.run([sys.executable, "-B", str(HERE / "round.py"), "step",
+                                "--project", "X", "--round", "1"],
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", env=help_env)
+        ok(r_bad.returncode != 0 and "--from-clipboard" in r_bad.stderr,
+           f"P4.006 step без источника текста: {r_bad.returncode} {r_bad.stderr[:200]}")
+
+        class _FakeUi:
+            JOB_LOCK = threading.Lock()
+            CURRENT_JOB = {"running": True, "id": 7}
+
+        wait_result = {}
+
+        def _run_wait_job():
+            try:
+                wait_result["job"] = round_mod._wait_job(_FakeUi, timeout=0.3)
+            except Exception as exc:  # noqa: BLE001 - тест проверяет сам таймаут
+                wait_result["error"] = exc
+
+        t0 = time.monotonic()
+        wait_thread = threading.Thread(target=_run_wait_job, daemon=True)
+        wait_thread.start()
+        wait_thread.join(4)
+        wait_elapsed = time.monotonic() - t0
+        ok(not wait_thread.is_alive(), "P4.006 _wait_job висит без таймаута")
+        ok(isinstance(wait_result.get("error"), RuntimeError)
+           and "не завершилась" in str(wait_result.get("error"))
+           and 0.25 <= wait_elapsed < 4,
+           f"P4.006 _wait_job таймаут: {wait_result.get('error')!r}, elapsed={wait_elapsed:.2f}")
+        _FakeUi.CURRENT_JOB = {"running": False, "id": 8}
+        ok(round_mod._wait_job(_FakeUi, timeout=1).get("id") == 8,
+           "P4.006 _wait_job не вернул завершённую задачу")
+        old_cg = round_mod.clipboard_get
+        round_mod.clipboard_get = lambda: "Ответ из буфера обмена\n"
+        out_step, err_step = io.StringIO(), io.StringIO()
+        out_chat, err_chat = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out_step), contextlib.redirect_stderr(err_step):
+                rc_step = round_mod.main([
+                    "--root", str(tmp), "step", "--project", "ClipProj",
+                    "--round", "1", "--base", "clip", "--from-clipboard",
+                ])
+            clip_file = (tmp / "Анализ" / today / "Проекты" / "ClipProj"
+                         / "Промты гугл" / "1" / "clip.txt")
+            ok(rc_step == 0 and clip_file.is_file()
+               and clip_file.read_text(encoding="utf-8").strip() == "Ответ из буфера обмена",
+               f"P4.006 step --from-clipboard: rc={rc_step} {err_step.getvalue()} {out_step.getvalue()[:200]}")
+            with contextlib.redirect_stdout(out_chat), contextlib.redirect_stderr(err_chat):
+                rc_chat = round_mod.main([
+                    "--root", str(tmp), "chat", "--project", "ClipProj",
+                    "--round", "1", "--base", "clip", "--model", "deepseek",
+                    "--from-clipboard", "--json",
+                ])
+            clip_an = (tmp / "Анализ" / today / "Проекты" / "ClipProj"
+                       / "Анализ ИИ чатов" / "Анализ deepseek" / "1" / "clip.txt")
+            ok(rc_chat == 0 and clip_an.is_file()
+               and clip_an.read_text(encoding="utf-8").strip() == "Ответ из буфера обмена",
+               f"P4.006 chat --from-clipboard: rc={rc_chat} {err_chat.getvalue()} {out_chat.getvalue()[:200]}")
+        finally:
+            round_mod.clipboard_get = old_cg
+
+        # 24. P4.007: dateKey — только реальная дата ДДММГГ (parse_date_key)
+        for bad_key in ("999999", "321226", "310226"):
+            st, _ = req("POST", "/api/round/prompt",
+                        {"project": "BadDate", "dateKey": bad_key, "round": 1, "base": 1, "text": "x"})
+            ok(st == 400, f"P4.007 dateKey={bad_key}: ожидался 400, получен {st}")
+            ok(not (tmp / "Анализ" / bad_key).exists(),
+               f"P4.007 dateKey={bad_key} создал папку в Анализ")
+        st, _ = req("POST", "/api/round/analysis",
+                    {"project": "BadDate", "dateKey": "999999", "round": 1, "base": 1,
+                     "model": "qwen", "text": "x"})
+        ok(st == 400, f"P4.007 round/analysis dateKey=999999: ожидался 400, получен {st}")
+        st, data = req("POST", "/api/round/prompt",
+                       {"project": "GoodDate", "dateKey": "010125", "round": 1, "base": 1, "text": "x"})
+        ok(st == 200 and data.get("dateKey") == "010125"
+           and (tmp / "Анализ" / "010125" / "Проекты" / "GoodDate"
+                / "Промты гугл" / "1" / "1.txt").is_file(),
+           f"P4.007 корректный dateKey 010125: {st} {data}")
+
+        # 25. P4.008: карантин нормализует первую строку вердикта
+        # (BOM/пробелы + регистр: «Принять» → «ПРИНЯТЬ»)
+        qn = tmp / "Анализ" / today / "Проекты" / "Qnorm"
+        (qn / "Промты гугл" / "1").mkdir(parents=True)
+        (qn / "Вердикт opencode" / "1").mkdir(parents=True)
+        qn_in = qn / "Промты гугл" / "1" / "1.txt"
+        qn_in.write_text("Вход нормализации карантина\n", encoding="utf-8", newline="\n")
+        qn_v = qn / "Вердикт opencode" / "1" / "1.verdict.txt"
+        qn_v.write_bytes("   Принять — смешанный регистр\n\nподробности\n".encode("utf-8-sig"))
+        st, data = req("POST", "/api/quarantine/export",
+                       {"project": "Qnorm", "round": 1, "base": 1, "confirm": True})
+        ok(st == 200, f"P4.008 карантин «Принять»: ожидался 200, получен {st} {data}")
+        qn_sha = hashlib.sha256(qn_in.read_bytes()).hexdigest()
+        qn_card = tmp / "quarantine" / (qn_sha + ".md")
+        ok(qn_card.is_file(), "P4.008 карточка карантина для «Принять» не создана")
+        card_text = qn_card.read_text(encoding="utf-8") if qn_card.is_file() else ""
+        ok(card_text.startswith("# Карантин — Qnorm — ПРИНЯТЬ — СМЕШАННЫЙ РЕГИСТР"),
+           f"P4.008 первая строка карточки не нормализована: {card_text.splitlines()[:1]}")
+        qn_v.write_bytes("  Отклонить — не итог\n".encode("utf-8-sig"))
+        st, _ = req("POST", "/api/quarantine/export",
+                    {"project": "Qnorm", "round": 1, "base": 1, "confirm": True})
+        ok(st == 400, f"P4.008 карантин «Отклонить»: ожидался 400, получен {st}")
+
+        # 26. P4.012: общие cleanPastedText/clearBody/pasteFromClipboard —
+        # одна константа COMMON_PASTE_JS, подставленная в оба экрана
+        shared = ui.COMMON_PASTE_JS
+        ok("__NOTE__" in shared and "function cleanPastedText" in shared
+           and "function clearBody" in shared and "async function pasteFromClipboard" in shared,
+           "P4.012 COMMON_PASTE_JS: нет общих функций/метки __NOTE__")
+        for name, html, note in (("archive", ui.HTML_ARCHIVE, "setMsg"),
+                                 ("queue", ui.HTML_QUEUE, "setOut")):
+            ok(shared.replace("__NOTE__", note).strip() in html,
+               f"P4.012 {name}: общий JS не вставлен из COMMON_PASTE_JS")
+            ok(html.count("function cleanPastedText") == 1
+               and html.count("function clearBody") == 1
+               and html.count("async function pasteFromClipboard") == 1,
+               f"P4.012 {name}: функции очистки продублированы")
+        if node:
+            clean_js = (
+                shared + "\n"
+                "const out = cleanPastedText('a\\r\\n\\r\\n\\r\\n\\r\\nb\\n"
+                "Используйте код с осторожностью.\\nUse code with caution.\\n', {st:0});\n"
+                "process.stdout.write(JSON.stringify(out));\n"
+            )
+            r_clean = subprocess.run([node, "-e", clean_js], capture_output=True, text=True,
+                                     encoding="utf-8")
+            ok(r_clean.returncode == 0 and json.loads(r_clean.stdout) == "a\n\n\nb",
+               f"P4.012 cleanPastedText из COMMON_PASTE_JS: "
+               f"{r_clean.returncode} {r_clean.stdout!r} {r_clean.stderr[:200]}")
 
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]

@@ -61,14 +61,25 @@ OpenCode в режиме только чтения и раскладывает �
   `logs\` по `-LogMaxFiles`; работает во временном каталоге и не вызывает LLM.
 - `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
   `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
-  коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
+  коды 200/202/400/403/404/409/411/413/415/500, чужой `Origin` и чужой `Host`,
   фоновые задачи и `/api/job`, раунды, анализы по раундам, карантин,
   зарезервированные имена Windows, подбор лога по суффиксу, убийство дерева
   процессов при таймауте `run_feed`, облегчённый и постраничный
   `/api/archive` с `/api/archive/detail`, `node --check` JS обоих экранов,
   непарная `"` в начале `verdict_short` не склеивает строки `state.tsv`
   (`QUOTE_NONE` в `read_state`), ротация логов диалога по
-  `DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`; временный каталог удаляется.
+  `DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`. Сценарии волны 3: заголовки
+  безопасности всех ответов (`Content-Security-Policy` без сторонних
+  источников, `X-Content-Type-Options: nosniff`), `Sec-Fetch-Site`
+  `cross-site`/`same-site` → 403, chunked-тело и POST без `Content-Length` →
+  411 (сырой сокет), stored XSS в вердикте (`<script>`/`<img onerror>`) не
+  исполняется и не попадает сырым в HTML (`esc`/`pre` в Node, `textContent`
+  в очереди), `dateKey` `999999`/`321226`/`310226` → 400 без создания папки,
+  карантин нормализует первую строку вердикта («Принять» с BOM → «ПРИНЯТЬ»),
+  `round.py`: `step --help`/`chat --help` с `--from-clipboard`/`--timeout`,
+  таймаут `_wait_job` на фейковом `ui`, `step --from-clipboard` и
+  `chat --model … --from-clipboard` без LLM, общий `COMMON_PASTE_JS` в обоих
+  экранах без дублей функций. Временный каталог удаляется; всего 227 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: агент `queue-readonly` (только
@@ -89,7 +100,14 @@ OpenCode в режиме только чтения и раскладывает �
   `D:\ai-queue`, переопределяется `AI_QUEUE_ROOT`.
   Все записи файлов атомарные (tmp + `os.replace`), запросы с чужим `Host`
   отклоняются (403, защита от DNS-rebinding), необработанная ошибка
-  обработчика возвращает 500 JSON, а не обрыв соединения.
+  обработчика возвращает 500 JSON, а не обрыв соединения. Все ответы
+  (HTML, JSON, ошибки) несут заголовки безопасности: CSP только с `'self'`
+  (inline-скрипты/стили экранов разрешены `'unsafe-inline'`, `object-src
+  'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self'`),
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`. Общий JS обоих экранов (`cleanPastedText`,
+  `clearBody`, `pasteFromClipboard`) живёт в одной константе `COMMON_PASTE_JS`
+  и подставляется в `HTML_ARCHIVE`/`HTML_QUEUE` (сообщения — `setMsg`/`setOut`).
 - `round.py` — тонкая CLI-обёртка над функциями `ui.py` (`save_round_prompt`,
   `start_round_run`, `round_result`, `save_round_analysis`,
   `sync_archive_from_queue`): `step` сохраняет
@@ -100,6 +118,12 @@ OpenCode в режиме только чтения и раскладывает �
   `sync` раскладывает вердикты/промты/логи консольного прогона `feed.ps1`
   в `Анализ\` — то же, что кнопка «Обновить» в интерфейсе, но из консоли
   (P3.012): `python round.py --root <корень> sync [--json]`.
+  `step` принимает `--timeout <сек>` (предел ожидания `_wait_job`, по умолчанию
+  1800 с; по истечении — ошибка и exit 1) и источник текста `--text-file` или
+  `--from-clipboard` (обязательно одно из двух); `chat --model <модель>` тоже
+  понимает `--from-clipboard` (текст анализа из буфера обмена через
+  `clipboard_get()`, без `--model` флаг отклоняется); флаг
+  `--from-clipboard` взаимоисключающий с `--text-file`.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -176,10 +200,16 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
 `last_output` — итог предыдущей завершённой задачи (пока идёт следующая).
 Все `POST` требуют
 `Content-Type: application/json` (иначе 415), тело не больше 5 МБ (иначе 413);
-переданный `Origin` допускается только `http://127.0.0.1:8765` или
+`Transfer-Encoding` (chunked) или отсутствие `Content-Length` у `POST` — 411
+(тело не читается как пустое). Переданный `Sec-Fetch-Site` допускается только
+`same-origin` или `none` (иначе 403 — межсайтовый POST из браузера
+отклоняется; клиенты без заголовка, например curl, проходят). Переданный
+`Origin` допускается только `http://127.0.0.1:8765` или
 `http://localhost:8765` (иначе 403); переданный `Host` — только
 `127.0.0.1:8765` или `localhost:8765` (иначе 403, защита от DNS-rebinding);
-необработанная ошибка обработчика — 500 JSON.
+необработанная ошибка обработчика — 500 JSON. `dateKey` в API раундов и
+карантина — реальная дата `ДДММГГ` (`parse_date_key`: `999999`/`310226` →
+400, папка в `Анализ\` не создаётся).
 
 - `POST /api/archive/save` (`project`, `slug`, `text`, `run`) — сохранить `.txt`
   в `Анализ\<ДДММГГ>\Проекты\<проект>\Вход` и `inbox\`, затем `state.tsv`:
@@ -208,7 +238,10 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
   `confirm: true`) — карточка карантина
   `quarantine\<SHA-256 входа>.md` только для вердикта `ПРИНЯТЬ` (ссылка на
-  `.verdict.txt`, дата, проект, раунд, SHA-256 входа); без `confirm: true` —
+  `.verdict.txt`, дата, проект, раунд, SHA-256 входа); первая строка вердикта
+  нормализуется (`verdict_first_line`: снимаются BOM и пробелы по краям,
+  регистр переводится в верхний, «Принять»/« принять » → «ПРИНЯТЬ») и в этом
+  виде проверяется и попадает в заголовок карточки; без `confirm: true` —
   400, не `ПРИНЯТЬ` — 400, повтор по SHA-256 — 409 без новой карточки.
 - `GET /api/state`, `POST /api/save`, `POST /api/run` — очередь: `run: true` и
   `/api/run` работают так же фоново (202/409), `run: false` синхронно
@@ -320,7 +353,7 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 # Что доделать — очередь D:\ai-queue
 
 Срез: 26.12.2026.
-Открыто / закрыто: 23 / 47. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 18 / 52. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
 План закрытия (по `Промты гугл\10.txt`, 26.12.2026) — сквозные волны, после
 каждой гейт: `check.cmd` exit 0 → перенос ID в `Что сделано.txt` с фактическим
@@ -329,7 +362,7 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 к следующей волне не переходить и не выдумывать результаты живых прогонов:
 1. P4.001–P4.004 — надёжность раздатчика и парсинга — **закрыта 26.12.2026**;
 2. P4.009, P4.010, P4.011, P4.015 — запись состояния, CLI, покрытие, ротация логов — **закрыта 26.12.2026**;
-3. P4.005–P4.008, P4.012 — безопасность HTTP, валидация, round.py;
+3. P4.005–P4.008, P4.012 — безопасность HTTP, валидация, round.py — **закрыта 26.12.2026**;
 4. P4.035, P4.036, P4.013, P4.014, P4.027 — MCP, конфиг, компактные промты;
 5. P4.018–P4.022, P4.025, P4.028, P4.031–P4.034 — оркестратор диалога;
 6. P4.016, P4.017 — живой стенд: если Chrome/MCP browse/реальный LLM недоступны,
@@ -338,11 +371,6 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 Остаток по аудиту тремя моделями (qwen / deepseek / гугл, `E:\Анализ Aiqueue\251226`), срез 25.12.2026.
 Совпавшие с уже закрытыми P3.001–P3.010 (атомарная запись в inbox, retry Move-Item, taskkill дерева, всегда `--file`, анализы по раундам, Host и 500, суффикс лога, откат при 409, test-ui.py, лёгкий архив) и с AQ-004 сюда не переносились.
 
-- [ ] P4.005 — ui.py: заголовки безопасности ответов (CSP без сторонних источников, `X-Content-Type-Options: nosniff`), проверка `Sec-Fetch-Site` для POST (cross-site → 403) и код 411 при отсутствии `Content-Length` на POST с телом / `Transfer-Encoding: chunked` (сейчас chunked-тело читается как 0 → 400); тест stored XSS — вердикт с `<script>`/`<img onerror>` не должен исполняться | доказательство: сценарии test-ui.py + node --check
-- [ ] P4.006 — round.py: таймаут ожидания задачи в `_wait_job` (сейчас `while True` без лимита — при зависании job CLI виснет) и рабочий флаг `--from-clipboard` для `step`/`chat` (в тексте ошибки подсказка есть, флага в парсере нет, `clipboard_get()` не вызывается) — либо добавить флаг, либо убрать подсказку | доказательство: `python -B round.py step --help` и прогон без LLM
-- [ ] P4.007 — ui.py: валидация `dateKey` как реальной даты через существующий `parse_date_key()` (`ui.py:965`) — сейчас только `^\d{6}$`, можно создать папку `999999` | доказательство: сценарий test-ui.py с dateKey=999999 → 400
-- [ ] P4.008 — ui.py карантин: нормализация первой строки вердикта (BOM/пробелы уже снимаются, но регистр нет — «Принять» не пройдёт проверку `startswith('ПРИНЯТЬ')`); явно задокументировать правило | доказательство: сценарий test-ui.py
-- [ ] P4.012 — ui.py: вынести общий JS (`cleanPastedText`, `clearBody`, `pasteFromClipboard`) в единую строковую константу, подставляемую в `HTML_ARCHIVE` и `HTML_QUEUE` — функции продублированы целиком, правка правил очистки обновляет только один экран | доказательство: `node --check` обоих экранов + сценарии test-ui.py
 - [ ] P4.013 — opencode.jsonc: deny-by-default allowlist для `queue-readonly` и `google-ai` (сначала `deny *`, затем явные `allow` только нужных инструментов — сейчас `allow *` + deny, новые инструменты OpenCode окажутся разрешёнными по умолчанию); в google-ai запретить схемы `file://`, `chrome://`, `localhost` и оставить навигацию только по доменам google.com (чужие вкладки/профиль, отдельный профиль браузера); учесть канал эксфильтрации «prompt injection → содержимое mcp-kb в URL-параметрах»; первым шагом — изоляция mcp-kb от google-ai, вынесена в P4.035 | доказательство: `opencode mcp list` + живой прогон google-ai
 - [ ] P4.014 — README.md / снимок: поправить формулировку про `feed.lock` (пустой файл остаётся на диске после запуска, снимок трактует это как «не закрыт»), описание агента `google-ai` в opencode.jsonc всё ещё ссылается на `https://google.com/aimode` (в регионе 404, рабочий путь через главную Google udm=50), loopback-сервер без аутентификации — в модели угроз (путь `mcp-kb-server.mjs` уже приведён к `E:\info-main\00-Общее` — AQ-006) | доказательство: README.md + `python -B tools\build-test-snapshot.py --check`
 - [ ] P4.016 — google-ai: запасной сценарий и понятная ошибка при изменении интерфейса Google/капче (DOM-сценарий «Режим ИИ» хрупок, живой прогон был один раз) | доказательство: описание в README + живой прогон
@@ -377,6 +405,12 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 # Что сделано — очередь D:\ai-queue
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
+
+26.12.2026 — P4.005 — `ui.py`: `Handler.end_headers()` добавляет заголовки безопасности ко всем ответам (HTML, JSON, 403/404/411): `Content-Security-Policy` без сторонних источников (`default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; `_route_post`: `Sec-Fetch-Site` `cross-site`/`same-site` → 403 (пустой/`same-origin`/`none` допускаются), наличие `Transfer-Encoding` (chunked) или отсутствие `Content-Length` → 411; stored XSS закрыт клиентским экранированием (`esc`/`pre` в `HTML_ARCHIVE`, `textContent` в `HTML_QUEUE`), вердикт с `<script>`/`<img onerror>` остаётся данными в `/api/archive`/`detail` и не попадает сырым в HTML (доказательство: сценарий 22 `test-ui.py` — CSP/nosniff на `/`, `/queue`, `/api/state`, `/api/nope`; 403 на cross-site/same-site и 200 на same-origin/none без файла в inbox; chunked и сырой POST без `Content-Length` → 411 без создания файла, сырой POST с `Content-Length` → 400; `esc()`/`pre()` в `node -e` экранируют XSS в `&lt;script&gt;`/`&lt;img`; `node --check` JS обоих экранов — exit 0; `python -B test-ui.py` — 227 проверок, exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.006 — `round.py`: `JOB_WAIT_TIMEOUT = 1800`, `_wait_job(ui, timeout=None)` считает дедлайн по `time.monotonic()` и по истечении бросает `RuntimeError("Задача не завершилась за … с")` (в `main` → exit 1); у `step` добавлен `--timeout` (float, по умолчанию `JOB_WAIT_TIMEOUT`); `_read_text_source(path, from_clipboard=False)` при `--from-clipboard` берёт текст через `clipboard_get()`; `step` — обязательная взаимоисключающая группа `--text-file` / `--from-clipboard`, `chat` — необязательная группа (с `--from-clipboard` без `--model` → ValueError) (доказательство: сценарий 23 `test-ui.py` — `round.py step --help` содержит `--from-clipboard` и `--timeout`, `chat --help` содержит `--from-clipboard`, `step` без источника текста — ненулевой код с подсказкой; фейковый `ui` с `running=True` → `RuntimeError` за 0.3 с, завершённая задача возвращается; `round.main([... "step", ... "--from-clipboard"])` и `chat --model deepseek --from-clipboard --json` с подменённым `clipboard_get` создают `clip.txt` и анализ с текстом из буфера; `python -B round.py step --help` — exit 0; `python -B test-ui.py` — 227 проверок, exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.007 — `ui.py`: `parse_date_key(key)` нормализует `str(key if key is not None else "").strip()` и ловит `(TypeError, ValueError)`; `resolve_project_dir` при заданном `dateKey` проверяет `DATE_KEY_RE` и `parse_date_key(dk) is not None`, иначе `ValueError("Некорректный ключ даты архива")` → 400 (доказательство: сценарий 24 `test-ui.py` — `dateKey` `999999`/`321226`/`310226` на `/api/round/prompt` → 400 и папки в `Анализ\` не создаются, `/api/round/analysis` с `999999` → 400; корректный `010125` → 200 и файл `Промты гугл\1\1.txt`; `python -B test-ui.py` — 227 проверок, exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.008 — `ui.py`: `verdict_first_line(text)` снимает BOM (U+FEFF), берёт первую непустую строку без пробелов по краям и переводит в верхний регистр; `export_quarantine()` пропускает только вердикты, у которых она начинается с `ПРИНЯТЬ`, и подставляет её в заголовок карточки («Принять»/« принять » → «ПРИНЯТЬ»); правило задокументировано в docstring, README и `01-context.txt` (доказательство: сценарий 25 `test-ui.py` — вердикт `   Принять — смешанный регистр` (UTF-8 BOM) → 200, карточка начинается с `# Карантин — Qnorm — ПРИНЯТЬ — СМЕШАННЫЙ РЕГИСТР`; `Отклонить` → 400; `python -B test-ui.py` — 227 проверок, exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.012 — `ui.py`: общие `cleanPastedText`, `clearBody`, `pasteFromClipboard` вынесены в единую строковую константу `COMMON_PASTE_JS` (метка `__NOTE__` функции вывода сообщения); `HTML_ARCHIVE` подставляет `setMsg`, `HTML_QUEUE` — `setOut` через `.replace(...)`; каждая функция встречается в каждом экране ровно один раз (доказательство: сценарий 26 `test-ui.py` — вставленный JS совпадает с `COMMON_PASTE_JS` после подстановки, счётчики функций = 1; `node -e` на `cleanPastedText` из общей константы чистит CRLF, строки «Используйте код с осторожностью.»/«Use code with caution.» и схлопывает пустые строки до 2 (`a\n\n\nb`); `node --check` обоих экранов — exit 0; `python -B test-ui.py` — 227 проверок, exit 0; `check.cmd` — exit 0)
 
 26.12.2026 — P4.015 — ротация логов: `feed.ps1` получил `-LogMaxFiles` (по умолчанию 200, ≤0 отключает) и `Remove-OldLogs` после записи каждого лога — самые старые `*.log` сверх лимита удаляются; `ui.py` — `DIALOG_LOG_MAX_FILES` (по умолчанию 200, 0 отключает) и `prune_dialog_logs()` после `write_dialog_log()`; сценарий 10 `test-feed.ps1` (old1 удалён, old2 и новый лог остались) и сценарий 20в2 `test-ui.py` (то же для логов диалога) (доказательство: `powershell -File test-feed.ps1` — exit 0; `python -B test-ui.py` — 164 проверки, exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.011 — `test-feed.ps1`: закрыты дыры покрытия — сценарии 9а–9ж: `НЕТ_МАРКЕРОВ` (фейк `nomarkers`), `ошибка(2)` без `agent-prompt.txt`, `ошибка(127)` без CLI, коллизия имён `_2` для вердикта/промта/`done\`, файл с UTF-8 BOM (хеш по байтам с BOM), `-OnlyFile` несуществующего имени (exit 0, state.tsv не меняется); пустой файл уже в 7д (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)

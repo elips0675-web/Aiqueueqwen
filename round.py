@@ -18,6 +18,9 @@ import sys
 import time
 
 ROOT_ARG = None
+# P4.006: потолок ожидания фоновой задачи в _wait_job (секунды); переопределяется
+# флагом step --timeout. Без него зависшая задача вешала CLI навсегда.
+JOB_WAIT_TIMEOUT = 1800
 
 
 def _extract_root(argv):
@@ -99,25 +102,37 @@ def clipboard_get() -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _read_text_source(path: str) -> str:
-    if not path:
+def _read_text_source(path: str, from_clipboard: bool = False) -> str:
+    # P4.006: источник текста — файл/stdin (--text-file) или буфер обмена
+    # (--from-clipboard, clipboard_get()).
+    if from_clipboard:
+        text = clipboard_get()
+    elif not path:
         raise ValueError("Укажите --text-file или --from-clipboard")
-    if path == "-":
-        data = sys.stdin.buffer.read()
+    elif path == "-":
+        text = sys.stdin.buffer.read().decode("utf-8-sig")
     else:
-        data = Path(path).read_bytes()
-    text = data.decode("utf-8-sig")
+        text = Path(path).read_bytes().decode("utf-8-sig")
     if not text.strip():
         raise ValueError("Пустой текст")
     return text
 
 
-def _wait_job(ui):
+def _wait_job(ui, timeout=None):
+    """Ждать завершения фоновой задачи, но не дольше timeout секунд (P4.006).
+
+    По умолчанию лимит JOB_WAIT_TIMEOUT (1800 с). При превышении бросает
+    RuntimeError — CLI завершается кодом 1 с сообщением, а не висит вечно.
+    """
+    limit = JOB_WAIT_TIMEOUT if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, limit)
     while True:
         with ui.JOB_LOCK:
             job = dict(ui.CURRENT_JOB)
         if not job.get("running"):
             return job
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Задача не завершилась за {limit:g} с")
         time.sleep(0.2)
 
 
@@ -137,7 +152,7 @@ def _print_chat(res: dict, saved_analysis: dict = None):
 
 
 def cmd_step(args, ui):
-    text = _read_text_source(args.text_file)
+    text = _read_text_source(args.text_file, args.from_clipboard)
     code, result = ui.save_round_prompt(
         args.project, args.date_key, args.round, args.base, text, run=bool(args.run)
     )
@@ -149,7 +164,7 @@ def cmd_step(args, ui):
         if result.get("path"):
             print(f"Сохранено: {result['path']}")
         return 0
-    job = _wait_job(ui)
+    job = _wait_job(ui, args.timeout)
     output = job.get("output") or ""
     res = job.get("result")
     if res is None:
@@ -180,8 +195,10 @@ def cmd_chat(args, ui):
         raise ValueError("Укажите имя файла раунда")
     res = ui.round_result(args.project, args.date_key, n, base)
     saved = None
+    if args.from_clipboard and not args.model:
+        raise ValueError("--from-clipboard в chat используется вместе с --model")
     if args.model:
-        text = _read_text_source(args.text_file)
+        text = _read_text_source(args.text_file, args.from_clipboard)
         code, info = ui.save_round_analysis(
             args.project, res.get("dateKey") or args.date_key, n, base, args.model, text
         )
@@ -286,7 +303,12 @@ def build_parser():
 
     step = sub.add_parser("step", help="сохранить ответ Google и при --run запустить OpenCode")
     add_common(step)
-    step.add_argument("--text-file", dest="text_file", required=True, help="файл или - (stdin)")
+    step_src = step.add_mutually_exclusive_group(required=True)
+    step_src.add_argument("--text-file", dest="text_file", default=None, help="файл или - (stdin)")
+    step_src.add_argument("--from-clipboard", dest="from_clipboard", action="store_true",
+                          help="взять текст из буфера обмена")
+    step.add_argument("--timeout", type=float, default=JOB_WAIT_TIMEOUT,
+                      help=f"сколько ждать завершения задачи, с (по умолчанию {JOB_WAIT_TIMEOUT})")
     step.add_argument("--run", action="store_true")
     step.add_argument("--copy", choices=("prompt", "verdict"), default=None)
     step.set_defaults(func=cmd_step)
@@ -295,7 +317,10 @@ def build_parser():
     add_common(chat)
     chat.add_argument("--copy", choices=("prompt", "verdict"), default=None)
     chat.add_argument("--model", default=None, help="deepseek|qwen|kimi|claude")
-    chat.add_argument("--text-file", dest="text_file", default=None, help="текст анализа модели")
+    chat_src = chat.add_mutually_exclusive_group()
+    chat_src.add_argument("--text-file", dest="text_file", default=None, help="текст анализа модели")
+    chat_src.add_argument("--from-clipboard", dest="from_clipboard", action="store_true",
+                          help="взять текст анализа из буфера обмена (с --model)")
     chat.add_argument("--json", action="store_true")
     chat.set_defaults(func=cmd_chat)
 
