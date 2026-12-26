@@ -80,8 +80,18 @@ OpenCode в режиме только чтения и раскладывает �
   только `browser`/`skill browser` и запрет `mcp-kb`/`mcp-kb_*`, описание
   главной Google/«Режим ИИ»/`udm=50`, запреты `file://`/`chrome://`/
   `localhost`/`127.0.0.1`), английские роли `DIALOG_ROLES` при русских
-  заголовках и метках `===STATUS===`. Временный каталог удаляется; всего 237
-  проверок.
+  заголовках и метках `===STATUS===`. Сценарии волны 5: очистка ответа
+  `google` от служебных строк и ошибка при пустом остатке, `status_missing` без
+  `===STATUS===`, `/api/dialog?since=N` (хвост/сброс/400), `dialog_running` в
+  `/api/job` и взаимное исключение диалога с `/api/run`,
+  `/api/archive/save` (откат `inbox\`) и раундом, общий дедлайн
+  (`DIALOG_TOTAL_TIMEOUT`) и убийство дерева дочернего ping при «Стоп»,
+  `models`/`order`/`ollama` в API и `round.py dialog --models/--order/
+  --include-context`, контекст проекта только на чтение (`includeContext`),
+  правила достоверности в промте, клиентский экспорт `.md`/`.txt` в Node
+  (Blob + `<a download>`, без сервера), `confirm()` перед повторным стартом,
+  инкрементальное дописывание ходов и индикатор на `/queue`. Временный каталог
+  удаляется; всего 332 проверки.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -143,7 +153,14 @@ OpenCode в режиме только чтения и раскладывает �
   `--from-clipboard` (обязательно одно из двух); `chat --model <модель>` тоже
   понимает `--from-clipboard` (текст анализа из буфера обмена через
   `clipboard_get()`, без `--model` флаг отклоняется); флаг
-  `--from-clipboard` взаимоисключающий с `--text-file`.
+  `--from-clipboard` взаимоисключающий с `--text-file`. Подкоманда `dialog`
+  запускает диалог в памяти и ждёт завершения: `--question`, `--max-turns`,
+  `--order` (по умолчанию `google,deepseek,mimo`; `ollama` — только явно),
+  `--models` (`участник=модель,…`), `--include-context` (снимок файлов
+  проекта и `git status --short` в промте, только чтение), `--timeout`
+  (по умолчанию 1800 с, по истечении — `stop_dialog()`), `--json` (сырое
+  состояние вместо печати транскрипта; ходы без маркера — с пометкой
+  `[нет маркера ===STATUS===]`).
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -208,6 +225,7 @@ python D:\ai-queue\round.py --root D:\ai-queue sync --json
 
 # диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов (ждёт и печатает транскрипт)
 python D:\ai-queue\round.py --root D:\ai-queue dialog --question "как связать opencode и Режим ИИ Google" --max-turns 9
+python D:\ai-queue\round.py --root D:\ai-queue dialog --question "…" --order deepseek,mimo --models deepseek=opencode/deepseek-v4.1-flash-free --include-context --json
 ```
 
 API интерфейса (локально, `127.0.0.1`): `GET /api/archive` — строки архива
@@ -218,9 +236,11 @@ API интерфейса (локально, `127.0.0.1`): `GET /api/archive` —
 `pageSize`, `total`; `GET /api/archive/detail?project=&dateKey=&round=&base=`
 — полная строка одной записи для модалок (404, если строки нет).
 `GET /api/job` — фоновая задача `{id, running, mode, started_at, finished_at,
-output, project, dateKey, round, base, file, result, queued, last_output}`:
-`queued` — число задач в FIFO-очереди (актуальное при каждом опросе),
-`last_output` — итог предыдущей завершённой задачи (пока идёт следующая).
+output, project, dateKey, round, base, file, result, queued, last_output,
+dialog_running}`: `queued` — число задач в FIFO-очереди (актуальное при каждом
+опросе), `dialog_running` — сейчас идёт диалог (P4.032; по нему `/queue`
+показывает состояние), `last_output` — итог предыдущей завершённой задачи (пока
+идёт следующая).
 Все `POST` требуют
 `Content-Type: application/json` (иначе 415), тело не больше 5 МБ (иначе 413);
 `Transfer-Encoding` (chunked) или отсутствие `Content-Length` у `POST` — 411
@@ -241,11 +261,14 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
   `{job_id, message}`; при занятой задаче запуск встаёт в FIFO-очередь до 32
   задач (409 только при переполнении — тогда копия из `inbox\` убирается,
   архивная копия в `Вход\` остаётся, запуск позже вручную), очередь
-  стартует автоматически после завершения текущей задачи.
+  стартует автоматически после завершения текущей задачи. Пока идёт диалог
+  (P4.019), `run: true` сразу получает 409 с причиной «идёт диалог», копия
+  `inbox\` убирается, архивная копия остаётся; `run: false` работает.
 - `POST /api/round/prompt` (`project`, `dateKey?`, `round`, `base?`, `text`, `run?`) —
   сохранить ответ Google в `Промты гугл\<N>\<base>.txt` (по умолчанию
   `base = N`): 200, а при `run: true` — фоновый запуск этого раунда
-  (`/api/round/run`), ответ 202/409.
+  (`/api/round/run`), ответ 202/409 (409 и во время диалога, с откатом
+  `inbox\` и `queue-map.json`).
 - `POST /api/round/analysis` (`project`, `dateKey?`, `round?`, `base?`, `model`,
   `text`) — сохранить анализ модели в
   `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt` (с раундом) или
@@ -270,16 +293,24 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
   `/api/run` работают так же фоново (202/409), `run: false` синхронно
   регистрирует файл (200). Пока задача идёт, второй запуск встаёт в
   FIFO-очередь (202 со следующим `job_id`), 409 — только при переполнении
-  очереди (32 задачи).
+  очереди (32 задачи) или пока идёт диалог (P4.019: задача очереди и диалог
+  взаимно исключаются).
 - `GET /api/file?path=...` — файлы из `verdicts\`, `prompts\`, `logs\`,
   `done\`, `inbox\`, `failed\`.
 - `GET /api/dialog` — состояние диалога `{running, question, order, labels,
-  models, max_turns, turn, history, stop_reason, started_at, finished_at}`,
-  `history[]` — `{n, who, label, agent, model, ok, skipped, text, error}`.
-  `POST /api/dialog/start` (`question`, `maxTurns?` 1…100, `order?` массив из
-  `google|deepseek|mimo`) — запустить: 202, уже идёт — 409, неверные данные —
-  400. `POST /api/dialog/stop` — остановить после текущего хода: 202, не
-  запущен — 409.
+  models, include_context, max_turns, turn, history, history_total, since,
+  partial, reset, stop_reason, started_at, finished_at}`; `labels`/`models` —
+  по текущему `order`, `history[]` — `{n, who, label, agent, model, ok,
+  skipped, text, error, status, status_missing}`. `?since=N` (целое ≥ 0, иначе
+  400) отдаёт только ходы с индекса `N` (`partial: true`), `N` больше
+  `history_total` — полную историю с `reset: true` (P4.031).
+  `POST /api/dialog/start` (`question` 1…20000 симв., `maxTurns?` 1…100,
+  `order?` массив из `google|deepseek|mimo|ollama`, `models?` объект
+  `{участник: модель}` с непустыми строками вида `opencode/…` или
+  `ollama/…:tag`, `includeContext?` bool) — запустить: 202, уже идёт или идёт
+  задача очереди — 409, неверные данные — 400 (P4.019, P4.021, P4.025).
+  `POST /api/dialog/stop` — 202: флаг `stop`, активный ход прерывается
+  (`taskkill /PID <pid> /T /F` по дереву), не запущен — 409 (P4.020).
 - Сохранение файлов, `next_filename()` и синхронизация архива защищены
   общей блокировкой `SAVE_LOCK`; состояние фоновой задачи — `JOB_LOCK`.
   Задачи выполняет один диспетчер-поток в FIFO-очереди до 32 задач; её
@@ -335,24 +366,73 @@ per-URL permissions). В CLI без подключённого desktop-брау�
 `Always write the response content in Russian.`, а русские заголовки ходов
 (`Тема:`, `Краткая сводка ранних ходов:`, `--- Ход N: <label> ---`) и метки
 `===STATUS=== ПРИНЯТЬ`/`===STATUS=== ПРОДОЛЖИТЬ` сохранены. Порядок по умолчанию
-`google → deepseek → mimo → …` (передаётся в `order`/`--order`), модели:
-`google-ai` и `queue-readonly` на `opencode/deepseek-v4.1-flash-free`,
-`queue-readonly` на `opencode/mimo-v2.6-flash-free`. Ни `inbox\`, ни
+`google → deepseek → mimo → …` (передаётся в `order`/`--order`), модели по
+умолчанию: `google-ai` и `queue-readonly` на
+`opencode/deepseek-v4.1-flash-free`, `queue-readonly` на
+`opencode/mimo-v2.6-flash-free`. `models`/`--models` переопределяет модель
+каждого участника (`google=…,deepseek=…,mimo=…,ollama=…`, непустые строки
+вида `opencode/…` или `ollama/…:tag`); при новом старте без `models` набор
+сбрасывается к моделям по умолчанию (P4.021). Локальный запасной участник
+`ollama` (агент `queue-readonly`, модель `ollama/qwen2.5-coder:14b`) в
+`DIALOG_ORDER` не входит и подключается только явным `order`/`--order`
+(например, `ollama` или `deepseek,ollama`) — без установленного/настроенного
+провайдера Ollama его ход просто завершится ошибкой (P4.028). Ни `inbox\`, ни
 `state.tsv`, ни `Промты гугл\<N>\` диалог не трогает — это проверяет
-`test-ui.py`. Ход deepseek/mimo заканчивается строкой `===STATUS=== ПРИНЯТЬ`
-(согласие) или `===STATUS=== ПРОДОЛЖИТЬ`; при сбое хода `google` (капча,
-вёрстка, таймаут) запись помечается `skipped: true`, пропуск попадает в
-историю как `[пропущен из-за ошибки: …]`, и совещание продолжается между
-остальными участниками. История в промте не копируется целиком: последние 4 хода идут полностью
+`test-ui.py`. Ход deepseek/mimo/ollama заканчивается строкой
+`===STATUS=== ПРИНЯТЬ` (согласие) или `===STATUS=== ПРОДОЛЖИТЬ`; если маркера
+нет, ход остаётся `ok: true`, но получает `status_missing: true` и печатается
+с пометкой `[нет маркера ===STATUS===]` (UI и `round.py`). При сбое хода
+`google` (капча, вёрстка, таймаут) запись помечается `skipped: true`, пропуск
+попадает в историю как `[пропущен из-за ошибки: …]`, и совещание продолжается
+между остальными участниками (P4.024). Ответ `google` дополнительно чистится
+`dialog_clean_text()` от служебных строк (предупреждения «Используйте код с
+осторожностью»/`Use code with caution`, строки `[browse]`/`browser…`/
+`tools.browse…`, timestamp- и HTTP access-log-строки); если после очистки
+ничего не осталось — это ошибка хода (P4.018). История в промте не копируется целиком: последние 4 хода идут полностью
 (потолок 4000 симв. на запись, дальше `…[обрезано]`), более ранние сворачиваются
-в блок `Краткая сводка ранних ходов:` по одной строке на ход. Стоп — по согласию, по лимиту ходов (по умолчанию 9,
-`maxTurns` 1…100), по кнопке «Стоп» или по сбою хода deepseek/mimo (таймаут
-хода 420 с, `taskkill /T /F` как в `run_feed`). История живёт только в памяти
-процесса и пропадает при перезапуске `ui.py`; сам диалог не берёт `feed.lock`,
-поэтому одновременный прогон `feed.ps1` возможен (P4.019). Запуск из консоли:
+в блок `Краткая сводка ранних ходов:` по одной строке на ход.
+В вводную часть `dialog_prompt()` входит короткий блок правил достоверности
+(P4.034): не выдумывать факты, пути, команды и статусы, помечать
+непроверенное «не проверено», догадки — «теория», а при отсутствии поиска по
+базе писать «поиск по базе не вызывался». `includeContext`/`--include-context`
+добавляет в промт снимок проекта, собранный один раз на старте: список файлов
+`ROOT` (без runtime-каталогов `inbox`, `done`, `failed`, `prompts`,
+`verdicts`, `logs`, `quarantine`, `Анализ`, `node_modules` и т.п.) и
+`git status --short`, если `ROOT` — git-репозиторий; потолок 4000 симв.,
+только чтение, в `ROOT` ничего не создаётся (P4.025).
+Стоп — по согласию, по лимиту ходов (по умолчанию 9, `maxTurns` 1…100), по
+общему дедлайну диалога (`DIALOG_TOTAL_TIMEOUT`, по умолчанию 1800 с,
+переменная окружения `DIALOG_TOTAL_TIMEOUT`, `0` отключает; остаток дедлайна
+ограничивает таймаут очередного хода, по его истечении — `stop_reason`
+«достигнут общий дедлайн диалога»), по кнопке «Стоп» или по сбою хода
+deepseek/mimo/ollama (таймаут хода 420 с, `taskkill /T /F` как в `run_feed`).
+Кнопка «Стоп» не только ставит флаг: `stop_dialog()` завершает дерево
+активного дочернего процесса (`taskkill /PID <pid> /T /F`), поэтому ход
+прерывается сразу, а не ждёт таймаута/завершения opencode (P4.020).
+История живёт только в памяти процесса и пропадает при перезапуске `ui.py`;
+сам диалог не берёт `feed.lock`, поэтому консольный `feed.ps1` он не
+блокирует и может идти одновременно с ним — это осознанное ограничение
+(P4.019). Внутри `ui.py` диалог и фоновые задачи очереди (`/api/run`,
+`/api/archive/save` с `run: true`, `/api/round/prompt|run|next` с `run`,
+`/api/save` с `run: true`) взаимно исключаются: пока идёт диалог, запуск
+задачи очереди получает 409 «идёт диалог…» (копия `inbox\` откатывается,
+архивная копия остаётся), а пока идёт задача очереди или в `JOB_QUEUE` есть
+ожидающие, `POST /api/dialog/start` получает 409 «Идёт задача очереди…»;
+порядок локов всегда `JOB_LOCK` → `DIALOG_LOCK`. На `/queue` и в `/api/job`
+видно `dialog_running` (индикатор `#dlg-state`, опрос `/api/job` каждые 3 с),
+а в `/api/dialog` — `running` (P4.032). Экран архива показывает ход диалога
+через `GET /api/dialog?since=<уже отрисовано>` и дописывает только новые ходы
+в `<pre>` инкрементально, не перерисовывая историю целиком (P4.031). Кнопки
+«Скачать .md»/«Скачать .txt» формируют транскрипт целиком на клиенте
+(`Blob` + `URL.createObjectURL` + `<a download>`), ничего не отправляя на
+сервер и не записывая в `ROOT` (P4.022). Если в памяти клиента уже есть
+история диалога, повторный «Старт диалога» сначала спрашивает `confirm()`,
+так как новый старт обнуляет историю на сервере (P4.033). Запуск из консоли:
 `python round.py --root <корень> dialog --question "…" [--max-turns N]
-[--order google,deepseek,mimo] [--timeout 1800] [--json]` — ждёт завершения и
-печатает транскрипт (пропуски — строкой `ПРОПУЩЕНО:`).
+[--order google,deepseek,mimo,ollama] [--models google=…,deepseek=…]
+[--include-context] [--timeout 1800] [--json]` — ждёт завершения и
+печатает транскрипт (пропуски — строкой `ПРОПУЩЕНО:`, ходы без маркера — с
+пометкой `[нет маркера ===STATUS===]`).
 
 ## Модель угроз и приватность
 
@@ -377,7 +457,12 @@ per-URL permissions). В CLI без подключённого desktop-брау�
   Google AI Mode ↔ deepseek ↔ mimo) расширяет утечку: каждый провайдер
   получает свой контекст, а хранение и обучение зависят от его правил.
   Секреты в промты не передавайте; для чувствительных задач используйте
-  локальную модель (офлайн-резерв Ollama — в бэклоге, P4.028).
+  локальную модель: запасной участник `ollama` (`opencode run --model
+  ollama/…` через локальный Ollama) подключается только явным `order`/
+  `--order` и без настроенного провайдера не работает (P4.028), а
+  `includeContext`/`--include-context` отправляет список файлов проекта и
+  `git status --short` **всем** участникам, включая облачных — включайте его
+  осознанно (P4.025).
 - **Эксфильтрация через браузер.** `google-ai` изолирован от `mcp-kb` и
   файлов, а его `system`-промт запрещает класть содержимое базы/файлов в URL
   и поисковые запросы и открывать `file://`, `chrome://`, `localhost`,

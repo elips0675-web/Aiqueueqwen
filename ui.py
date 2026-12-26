@@ -277,16 +277,42 @@ HTML_ARCHIVE = """<!doctype html>
     <p class="sub">История живёт в памяти <code>ui.py</code> и на диск не пишется: ходы идут
       <code>google → deepseek → mimo → …</code>, каждый — отдельный вызов
       <code>opencode run --agent google-ai|queue-readonly</code>. Стоп: строка
-      <code>===STATUS=== ПРИНЯТЬ</code> от модели, лимит ходов или кнопка «Стоп».</p>
+      <code>===STATUS=== ПРИНЯТЬ</code> от модели, лимит ходов, общий дедлайн или кнопка «Стоп».
+      Локальный <code>ollama</code> подключается, только если явно указан в порядке ходов.</p>
     <div class="row">
       <label>Ходов не больше
         <input id="dlg-turns" type="number" min="1" max="100" value="9" style="width:90px">
       </label>
+      <label>Порядок (через запятую)
+        <input id="dlg-order" value="google,deepseek,mimo" style="width:250px">
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:6px">
+        <input id="dlg-context" type="checkbox" style="width:auto"> Контекст проекта (файлы и git status)
+      </label>
+    </div>
+    <div class="row">
+      <label>Модель google
+        <input id="dlg-model-google" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+      </label>
+      <label>Модель deepseek
+        <input id="dlg-model-deepseek" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+      </label>
+      <label>Модель mimo
+        <input id="dlg-model-mimo" value="opencode/mimo-v2.6-flash-free" style="width:235px">
+      </label>
+      <label>Модель ollama
+        <input id="dlg-model-ollama" value="ollama/qwen2.5-coder:14b" style="width:235px">
+      </label>
+    </div>
+    <div class="row">
       <button class="primary" onclick="dialogStart()">Старт диалога</button>
       <button onclick="dialogStop()">Стоп</button>
       <button onclick="dialogRefresh()">Обновить</button>
+      <button onclick="dialogExport('md')">Скачать .md</button>
+      <button onclick="dialogExport('txt')">Скачать .txt</button>
     </div>
     <textarea id="dlg-question" placeholder="Тема совещания: как связать opencode, deepseek flash, mimo и Режим ИИ Google без ручного копирования"></textarea>
+    <div id="dlg-status" class="sub"></div>
     <pre id="dlg-out" class="out"></pre>
   </details>
 </section>
@@ -379,25 +405,83 @@ function setMsg(text){ document.getElementById('msg').textContent = text || ''; 
 
 // --- Диалог Google <-> deepseek <-> mimo: история в памяти ui.py ---
 let dlgTimer = null;
+let DLG_LAST = null;
+let DLG_RENDERED = 0;
+
+// P4.022: экспорт транскрипта на клиенте (Blob + <a download>), без записи в ROOT.
+function dialogTranscript(kind){
+  const s = DLG_LAST || {};
+  const lines = [];
+  const head = 'Диалог: ' + (s.question || '');
+  lines.push(kind === 'md' ? '# ' + head : head, '');
+  lines.push('Ходов: ' + (s.turn || 0) + ' из ' + (s.max_turns || 0) + ' · порядок: ' + (s.labels || []).join(' → '));
+  if (s.stop_reason) lines.push('Стоп: ' + s.stop_reason);
+  lines.push('');
+  (s.history || []).forEach(h => {
+    lines.push(dialogEntryText(h).replace(/\\n+$/, ''));
+    lines.push('');
+  });
+  return lines.join('\\n').replace(/\\n+$/, '\\n');
+}
+
+function dialogExport(kind){
+  if (!DLG_LAST){
+    setMsg('Диалог: ещё нет данных для экспорта.');
+    return;
+  }
+  const text = dialogTranscript(kind === 'md' ? 'md' : 'txt');
+  const blob = new Blob([text], {type: kind === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'dialog-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.' + (kind === 'md' ? 'md' : 'txt');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setMsg('Транскрипт сохранён на клиенте (' + a.download + '), в корень очереди ничего не записано.');
+}
+
+function dialogEntryText(h){
+  let text = h.ok ? h.text : (h.skipped ? 'ПРОПУЩЕНО: ' + h.error : 'ОШИБКА: ' + h.error);
+  if (h.status_missing) text += '\\n[нет маркера ===STATUS===]';
+  return '--- Ход ' + h.n + ': ' + h.label + ' (' + h.model + ') ---\\n' + text + '\\n\\n';
+}
 
 function dialogRender(s){
   const el = document.getElementById('dlg-out');
+  const st = document.getElementById('dlg-status');
   if (!el || !s) return;
+  // P4.031: сервер отдаёт только новые ходы (partial=true), клиент
+  // дописывает их в <pre> инкрементально, не перерисовывая всю историю.
+  if (!DLG_LAST || !s.partial || s.reset){
+    DLG_LAST = Object.assign({}, s, {history: (s.history || []).slice()});
+    el.textContent = '';
+    DLG_RENDERED = 0;
+  } else {
+    const hist = (DLG_LAST.history || []).concat(s.history || []);
+    DLG_LAST = Object.assign({}, DLG_LAST, s, {history: hist});
+  }
+  const hist = DLG_LAST.history || [];
   const lines = [];
-  lines.push(s.running ? 'Идёт…' : (s.stop_reason ? 'Стоп: ' + s.stop_reason : 'Не запущен.'));
-  if (s.question) lines.push('Тема: ' + s.question);
-  lines.push('Ход ' + s.turn + ' из ' + s.max_turns + ' · порядок: ' + (s.labels || []).join(' → '));
-  (s.history || []).forEach(h => {
-    lines.push('');
-    lines.push('--- Ход ' + h.n + ': ' + h.label + ' (' + h.model + ') ---');
-    lines.push(h.ok ? h.text : (h.skipped ? 'ПРОПУЩЕНО: ' + h.error : 'ОШИБКА: ' + h.error));
-  });
-  el.textContent = lines.join('\\n');
+  lines.push(DLG_LAST.running ? 'Идёт…' : (DLG_LAST.stop_reason ? 'Стоп: ' + DLG_LAST.stop_reason : 'Не запущен.'));
+  if (DLG_LAST.question) lines.push('Тема: ' + DLG_LAST.question);
+  lines.push('Ход ' + DLG_LAST.turn + ' из ' + DLG_LAST.max_turns + ' · порядок: ' + (DLG_LAST.labels || []).join(' → '));
+  if (st) st.textContent = lines.join('\\n');
+  if (DLG_RENDERED > hist.length){
+    el.textContent = '';
+    DLG_RENDERED = 0;
+  }
+  let chunk = '';
+  for (let i = DLG_RENDERED; i < hist.length; i++) chunk += dialogEntryText(hist[i]);
+  if (chunk) el.textContent += chunk;
+  DLG_RENDERED = hist.length;
 }
 
 async function dialogRefresh(){
   try {
-    const r = await fetch('/api/dialog');
+    const since = DLG_LAST ? (DLG_LAST.history_total || 0) : 0;
+    const r = await fetch('/api/dialog' + (since > 0 ? '?since=' + since : ''));
     const s = await r.json();
     if (!r.ok) throw new Error(s.message || 'HTTP ' + r.status);
     dialogRender(s);
@@ -414,16 +498,32 @@ async function dialogRefresh(){
 }
 
 async function dialogStart(){
+  // P4.033: повторный старт обнуляет историю в памяти — спрашиваем confirm().
+  if (DLG_LAST && (DLG_LAST.history || []).length > 0){
+    if (!confirm('Начать новый диалог? История текущего (' + DLG_LAST.history.length + ' ход.) будет потеряна, если вы её не экспортировали.')) return;
+  }
   const q = document.getElementById('dlg-question').value;
   const mt = document.getElementById('dlg-turns').value;
+  // P4.021: порядок и модели участников задаются в UI и уходят в API.
+  const order = document.getElementById('dlg-order').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const models = {};
+  ['google', 'deepseek', 'mimo', 'ollama'].forEach(w => {
+    const inp = document.getElementById('dlg-model-' + w);
+    const v = inp ? inp.value.trim() : '';
+    if (v) models[w] = v;
+  });
+  const ctxEl = document.getElementById('dlg-context');
+  const includeContext = !!(ctxEl && ctxEl.checked);
   try {
     const r = await fetch('/api/dialog/start', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({question: q, maxTurns: mt ? Number(mt) : null})
+      body: JSON.stringify({question: q, maxTurns: mt ? Number(mt) : null,
+                            order: order, models: models, includeContext: includeContext})
     });
     const s = await r.json();
     setMsg(s.message || ('HTTP ' + r.status));
+    if (r.ok) { DLG_LAST = null; DLG_RENDERED = 0; }
     await dialogRefresh();
   } catch (e) { setMsg('Диалог: ' + e.message); }
 }
@@ -782,6 +882,7 @@ HTML_QUEUE = """<!doctype html>
 <body>
   <h2>Очередь D:\\ai-queue</h2>
   <p><a href="/archive">← Архив разборов</a></p>
+  <div id="dlg-state" style="margin:6px 0;font-size:13px"></div>
   <div>
     <input id="slug" placeholder="короткая-тема (например audit-cache)">
     <button onclick="saveOnly()">Сохранить .txt и отметить в state.tsv</button>
@@ -917,7 +1018,26 @@ function saveAndRun() {
 function runNext() {
   post('/api/run', {});
 }
+async function refreshActivity(){
+  // P4.032: состояние диалога из GET /api/job (dialog_running) на /queue.
+  try {
+    const r = await fetch('/api/job');
+    const job = await r.json();
+    if (!r.ok) return;
+    const el = document.getElementById('dlg-state');
+    if (!el) return;
+    if (job.dialog_running){
+      el.textContent = 'Сейчас идёт диалог Google ↔ deepseek ↔ mimo (dialog_running). Новые задачи очереди не запускаются, пока он идёт. Консольный feed.ps1 диалог не блокирует — см. README, «Диалог».';
+    } else if (job.running){
+      el.textContent = 'Идёт задача очереди #' + job.id + ' (' + job.mode + ')...';
+    } else {
+      el.textContent = '';
+    }
+  } catch (e) { /* индикатор активности не критичен */ }
+}
 refresh();
+refreshActivity();
+setInterval(refreshActivity, 3000);
 </script>
 </body>
 </html>
@@ -1213,6 +1333,9 @@ def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
     meta = job_meta if isinstance(job_meta, dict) else {}
     entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
     with JOB_LOCK:
+        # P4.019: во время диалога новые задачи очереди не запускаются.
+        if dialog_is_running():
+            return None
         if CURRENT_JOB["running"]:
             # Переполнение очереди → None → 409; откат копии inbox\ в
             # save_archive/start_round_run срабатывает как раньше.
@@ -1313,6 +1436,7 @@ def start_round_run(project, date_key, round_no, base):
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
     if job_id is None:
+        busy = job_busy_message()
         with SAVE_LOCK:
             try:
                 (INBOX / fname).unlink()
@@ -1321,7 +1445,7 @@ def start_round_run(project, date_key, round_no, base):
             qmap = read_queue_map()
             qmap.pop(fname, None)
             write_queue_map(qmap)
-        return 409, {"message": "feed.ps1 уже запущен.", **meta}
+        return 409, {"message": f"Не запущено: {busy}.", **meta}
     return 202, {
         "job_id": job_id,
         "message": f"Запущена задача #{job_id}: раунд {n}, {b}.",
@@ -1359,17 +1483,46 @@ def start_next_round(project, date_key, from_round, text, run=False):
 # Сбой хода google пропускается (P4.024), роли участников различаются (P4.023).
 
 DIALOG_LOCK = threading.Lock()
+DIALOG_PROC_LOCK = threading.Lock()
+# P4.020: активный дочерний процесс хода — stop_dialog() завершает его дерево.
+DIALOG_ACTIVE = {"proc": None, "who": "", "turn": 0}
 DIALOG_ORDER = ("google", "deepseek", "mimo")
-DIALOG_AGENTS = {"google": "google-ai", "deepseek": "queue-readonly", "mimo": "queue-readonly"}
+DIALOG_AGENTS = {
+    "google": "google-ai",
+    "deepseek": "queue-readonly",
+    "mimo": "queue-readonly",
+    "ollama": "queue-readonly",
+}
 DIALOG_MODELS = {
     "google": "opencode/deepseek-v4.1-flash-free",
     "deepseek": "opencode/deepseek-v4.1-flash-free",
     "mimo": "opencode/mimo-v2.6-flash-free",
+    "ollama": "ollama/qwen2.5-coder:14b",
 }
-DIALOG_LABELS = {"google": "Режим ИИ Google", "deepseek": "deepseek flash", "mimo": "MiMo"}
+# P4.028: локальный запасной участник ollama не входит в DIALOG_ORDER и
+# подключается только при явном указании в order (UI/API/CLI).
+DIALOG_LABELS = {
+    "google": "Режим ИИ Google",
+    "deepseek": "deepseek flash",
+    "mimo": "MiMo",
+    "ollama": "ollama (локально)",
+}
 DIALOG_DEFAULT_TURNS = 9
 DIALOG_TURN_TIMEOUT = 420
+# P4.020: общий дедлайн диалога, с (0 отключает); env — для настройки/тестов.
+DIALOG_TOTAL_TIMEOUT = 1800
+DIALOG_TOTAL_TIMEOUT_ENV = "DIALOG_TOTAL_TIMEOUT"
 DIALOG_MAX_QUESTION = 20000
+# P4.021: допустимый вид переопределённой модели (opencode/..., ollama/...:tag).
+DIALOG_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
+# P4.025: потолки необязательного контекста проекта в промте диалога.
+DIALOG_CONTEXT_MAX_CHARS = 4000
+DIALOG_CONTEXT_MAX_FILES = 200
+DIALOG_CONTEXT_SKIP_DIRS = {
+    ".git", "__pycache__", "inbox", "done", "failed", "prompts", "verdicts",
+    "logs", "quarantine", "node_modules", "Анализ", "Анализ ИИ чатов",
+    "Вход", "Вердикт opencode", "Вердикты opencode",
+}
 
 # Роли участников (P4.023): не одинаковый промт, а функции в совещании.
 # P4.036: инструкции — компактный английский, ответ — по-русски.
@@ -1388,6 +1541,12 @@ DIALOG_ROLES = {
         "You are the reviewer without file-edit rights (MiMo). Check the implementer's proposal "
         "for weaknesses, risks, unnecessary complexity, and gaps; return a short list of remarks. "
         "End with exactly one line of the form `===STATUS=== ПРИНЯТЬ` if no remarks remain, "
+        "otherwise `===STATUS=== ПРОДОЛЖИТЬ`."
+    ),
+    "ollama": (
+        "You are the local fallback participant (Ollama, offline). Give a short independent "
+        "remark or alternative based on the topic, and check the reasoning above for gaps. "
+        "End with exactly one line of the form `===STATUS=== ПРИНЯТЬ` if you agree, "
         "otherwise `===STATUS=== ПРОДОЛЖИТЬ`."
     ),
 }
@@ -1415,6 +1574,9 @@ DIALOG = {
     "stop": False,
     "question": "",
     "order": list(DIALOG_ORDER),
+    "models": {},
+    "include_context": False,
+    "context": "",
     "max_turns": DIALOG_DEFAULT_TURNS,
     "turn": 0,
     "history": [],
@@ -1507,14 +1669,153 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
         return ""
 
 
-def dialog_prompt(who: str, question: str, history) -> str:
+def dialog_is_running() -> bool:
+    with DIALOG_LOCK:
+        return bool(DIALOG["running"])
+
+
+def job_busy_message() -> str:
+    """P4.019: причина, по которой задача очереди не запускается сейчас."""
+    if dialog_is_running():
+        return ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
+                "не запускается одновременно с ним")
+    return "feed.ps1 уже запущен"
+
+
+def dialog_total_timeout() -> float:
+    raw = (os.environ.get(DIALOG_TOTAL_TIMEOUT_ENV) or "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val >= 0:
+                return val
+        except ValueError:
+            pass
+    return float(DIALOG_TOTAL_TIMEOUT)
+
+
+def dialog_stop_requested() -> bool:
+    with DIALOG_LOCK:
+        return bool(DIALOG["stop"])
+
+
+def dialog_kill_active() -> bool:
+    """P4.020: завершить дерево активного хода (opencode.cmd -> opencode)."""
+    with DIALOG_PROC_LOCK:
+        proc = DIALOG_ACTIVE.get("proc")
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+        )
+    except OSError:
+        return False
+    return True
+
+
+def dialog_project_context() -> str:
+    """P4.025: снимок проекта для промта диалога — список файлов ROOT без
+    runtime-каталогов и git status --short, если ROOT — git-репозиторий.
+    Только чтение: файлы не изменяются и в корне ничего не создаётся."""
+    files = []
+    try:
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = sorted(
+                d for d in dirnames if d not in DIALOG_CONTEXT_SKIP_DIRS
+            )
+            for fn in sorted(filenames):
+                if fn.endswith((".tmp", ".pyc")) or fn == "feed.lock":
+                    continue
+                p = Path(dirpath) / fn
+                try:
+                    files.append(p.relative_to(ROOT).as_posix())
+                except ValueError:
+                    continue
+                if len(files) >= DIALOG_CONTEXT_MAX_FILES:
+                    files.append("…[список файлов обрезан]")
+                    break
+            if len(files) > DIALOG_CONTEXT_MAX_FILES:
+                break
+    except OSError:
+        pass
+    parts = ["Файлы (относительно корня очереди):"]
+    if files:
+        parts.extend("- " + f for f in files)
+    else:
+        parts.append("- (нет доступных файлов)")
+    if (ROOT / ".git").exists():
+        try:
+            res = subprocess.run(
+                ["git", "-C", str(ROOT), "--no-optional-locks", "status", "--short"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=5,
+            )
+            status = (res.stdout or "").strip() if res.returncode == 0 else ""
+            parts.append("git status --short:")
+            parts.append(status if status else "(чисто или пусто)")
+        except (OSError, subprocess.SubprocessError):
+            parts.append("git status --short: недоступен")
+    text = "\n".join(parts)
+    if len(text) > DIALOG_CONTEXT_MAX_CHARS:
+        text = text[:DIALOG_CONTEXT_MAX_CHARS] + "\n…[обрезано]"
+    return text
+
+
+# P4.018: служебные строки ответа google-ai (предупреждения о коде, мусор
+# browse/browser и обрывки логов) удаляются из текста хода.
+DIALOG_GOOGLE_JUNK_RES = (
+    re.compile(r"Используйте код с осторожностью", re.IGNORECASE),
+    re.compile(r"Use code with caution", re.IGNORECASE),
+    re.compile(r"^\s*\[(?:browse|browser|tools?\.browse|tool|mcp)[^\]]*\]", re.IGNORECASE),
+    re.compile(r"^\s*(?:tools?\.)?(?:browse|browser|tool|mcp)\s*[:>]", re.IGNORECASE),
+    re.compile(r"^\s*(?:tools?\.)?(?:browse|browser)(?:\.[A-Za-z_][\w.]*)+", re.IGNORECASE),
+    re.compile(r"^\s*\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?[^\]]*\]"),
+    re.compile(r"^\s*\[\d{1,2}:\d{2}:\d{2}\]"),
+    re.compile(r"^\s*\d{1,3}(?:\.\d{1,3}){3}\s+-\s+-\s+\[[^\]]+\]\s+\""),
+)
+
+
+def dialog_clean_text(who: str, text: str) -> str:
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if who != "google":
+        return raw.strip()
+    kept = []
+    for line in raw.split("\n"):
+        if any(rx.search(line) for rx in DIALOG_GOOGLE_JUNK_RES):
+            continue
+        kept.append(line.rstrip())
+    cleaned = "\n".join(kept)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def dialog_prompt(who: str, question: str, history,
+                  context_text: str = "") -> str:
     # P4.036: вводная и роли — компактный английский, ответ и заголовки — русские.
+    # P4.034: короткий блок правил достоверности; P4.025: необязательный
+    # контекст проекта (список файлов / git status) при includeContext.
     lines = [
         "Always write the response content in Russian.",
         "You take part in a meeting of three AIs on the topic below. "
         "Stay on topic and do not repeat what has already been said.",
         "",
         "Тема: " + str(question),
+        "",
+    ]
+    if context_text:
+        lines += [
+            "Контекст проекта (снимок на старте диалога; только для сведения, "
+            "не выдумывай пути и статусы):",
+            str(context_text),
+            "",
+        ]
+    lines += [
+        "Reliability rules: do not invent facts, file paths, commands, or statuses. "
+        "Mark unverified statements as «не проверено» and guesses as «теория»; "
+        "do not claim a knowledge-base search if it was not run "
+        "(«поиск по базе не вызывался»).",
         "",
     ]
     items = list(history or [])
@@ -1570,19 +1871,25 @@ def dialog_status_accepts(text) -> bool:
     return token.startswith("ПРИНЯТЬ") or token.startswith("ACCEPT")
 
 
-def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0):
+def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
+                model=None, context_text: str = ""):
     """Один ход: вернёт (ok, text, error). Промт уходит через --file из %TEMP%."""
-    limit = int(timeout or DIALOG_TURN_TIMEOUT)
-    prompt = dialog_prompt(who, question, history)
+    limit = float(timeout) if timeout else float(DIALOG_TURN_TIMEOUT)
+    prompt = dialog_prompt(who, question, history, context_text=context_text)
     agent = DIALOG_AGENTS[who]
-    model = DIALOG_MODELS[who]
+    model = model or DIALOG_MODELS[who]
     started = time.monotonic()
+    proc = None
     exit_code = None
     out = ""
     err = ""
     error_msg = ""
     tmp_path = ""
     try:
+        # P4.020: стоп мог прийти между проверкой в worker и стартом хода.
+        if dialog_stop_requested():
+            error_msg = "остановлено вручную"
+            return False, "", error_msg
         # Всё тело — внутри try: любой исход хода (нет opencode, OSError,
         # таймаут, ненулевой exit) должен попасть в лог (P4.029).
         exe = resolve_opencode()
@@ -1609,6 +1916,16 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0):
         except OSError as exc:
             error_msg = f"не удалось запустить opencode: {exc}"
             return False, "", error_msg
+        # P4.020: регистрируем процесс до communicate, чтобы stop_dialog()
+        # мог завершить его дерево; гонку Popen/stop закрывает повторная
+        # проверка флага ниже.
+        with DIALOG_PROC_LOCK:
+            DIALOG_ACTIVE.update({
+                "proc": proc, "who": who, "turn": int(turn_no or 0),
+            })
+        if dialog_stop_requested():
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True)
         try:
             out, err = proc.communicate(timeout=limit)
             exit_code = proc.returncode
@@ -1627,18 +1944,29 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0):
                     pass
             out = (out or "").strip()
             err = (err or "").strip()
-            error_msg = f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit} с"
+            error_msg = f"ход {DIALOG_LABELS.get(who, who)} не завершился за {limit:g} с"
             return False, "", error_msg
         out = (out or "").strip()
         err = (err or "").strip()
         if proc.returncode != 0:
-            error_msg = err or f"opencode exit={proc.returncode}"
+            if dialog_stop_requested():
+                error_msg = "остановлено вручную"
+            else:
+                error_msg = err or f"opencode exit={proc.returncode}"
             return False, out, error_msg
         if not out:
             error_msg = err or "пустой ответ opencode"
             return False, "", error_msg
-        return True, out, ""
+        cleaned = dialog_clean_text(who, out)
+        if not cleaned:
+            error_msg = "пустой ответ opencode после очистки служебных строк"
+            return False, "", error_msg
+        return True, cleaned, ""
     finally:
+        if proc is not None:
+            with DIALOG_PROC_LOCK:
+                if DIALOG_ACTIVE.get("proc") is proc:
+                    DIALOG_ACTIVE.update({"proc": None, "who": "", "turn": 0})
         # Лог хода (P4.029): агент, модель, длительность, exit code, промт,
         # полный вывод и ошибка — в DIALOG_LOG_DIR, минуя корень очереди.
         write_dialog_log(
@@ -1653,17 +1981,45 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0):
                 pass
 
 
-def dialog_state():
+def dialog_state(since=None):
+    """Состояние диалога. since=None — полная история; since=N — только ходы
+    с индекса N (P4.031) с пометкой partial/reset для клиента."""
     with DIALOG_LOCK:
+        full = list(DIALOG["history"])
+        total = len(full)
+        partial = False
+        reset = False
+        if since is None:
+            start = 0
+        else:
+            try:
+                start = int(since)
+            except (TypeError, ValueError):
+                start = 0
+            if start < 0:
+                start = 0
+            if start > total:
+                start = 0
+                reset = True
+            else:
+                partial = True
         return {
             "running": DIALOG["running"],
             "question": DIALOG["question"],
             "order": list(DIALOG["order"]),
             "labels": [DIALOG_LABELS.get(x, x) for x in DIALOG["order"]],
-            "models": [DIALOG_MODELS.get(x, "") for x in DIALOG["order"]],
+            "models": [
+                DIALOG["models"].get(x) or DIALOG_MODELS.get(x, "")
+                for x in DIALOG["order"]
+            ],
+            "include_context": bool(DIALOG["include_context"]),
             "max_turns": DIALOG["max_turns"],
             "turn": DIALOG["turn"],
-            "history": list(DIALOG["history"]),
+            "history": full[start:],
+            "history_total": total,
+            "since": start,
+            "partial": partial,
+            "reset": reset,
             "stop_reason": DIALOG["stop_reason"],
             "started_at": DIALOG["started_at"],
             "finished_at": DIALOG["finished_at"],
@@ -1675,6 +2031,11 @@ def dialog_worker():
         question = DIALOG["question"]
         order = list(DIALOG["order"])
         max_turns = int(DIALOG["max_turns"])
+        models = dict(DIALOG["models"])
+        include_ctx = bool(DIALOG["include_context"])
+        context_text = DIALOG["context"] if include_ctx else ""
+    total = dialog_total_timeout()
+    deadline = time.monotonic() + total if total > 0 else None
     history = []
     stop_reason = ""
     try:
@@ -1688,21 +2049,43 @@ def dialog_worker():
                     break
                 idx = DIALOG["turn"]
                 who = order[idx % len(order)]
-            ok, text, err = dialog_turn(who, question, history, turn_no=idx + 1)
+            turn_timeout = DIALOG_TURN_TIMEOUT
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stop_reason = f"достигнут общий дедлайн диалога ({total:g} с)"
+                    break
+                turn_timeout = min(DIALOG_TURN_TIMEOUT, max(1.0, remaining))
+            model = models.get(who) or DIALOG_MODELS.get(who, "")
+            ok, text, err = dialog_turn(
+                who, question, history, timeout=turn_timeout, turn_no=idx + 1,
+                model=model, context_text=context_text,
+            )
+            token = dialog_status_token(text) if ok and who != "google" else ""
             entry = {
                 "n": idx + 1,
                 "who": who,
                 "label": DIALOG_LABELS.get(who, who),
                 "agent": DIALOG_AGENTS.get(who, ""),
-                "model": DIALOG_MODELS.get(who, ""),
+                "model": model,
                 "ok": ok,
                 "skipped": bool(not ok and who == "google"),
                 "text": text,
                 "error": err,
+                "status": token,
+                # P4.018: deepseek/mimo/ollama обязаны вернуть ===STATUS===.
+                "status_missing": bool(ok and who != "google" and not token),
             }
             with DIALOG_LOCK:
                 DIALOG["history"].append(entry)
                 DIALOG["turn"] = idx + 1
+                stop_now = bool(DIALOG["stop"])
+            if stop_now:
+                stop_reason = "остановлено вручную"
+                break
+            if not ok and deadline is not None and time.monotonic() >= deadline:
+                stop_reason = f"достигнут общий дедлайн диалога ({total:g} с)"
+                break
             if not ok:
                 # Сбой google-ai (капча, вёрстка, таймаут) не роняет совещание:
                 # фиксируем пропуск и передаём ход deepseek / mimo (P4.024).
@@ -1725,7 +2108,8 @@ def dialog_worker():
             DIALOG["finished_at"] = datetime.now().isoformat(timespec="seconds")
 
 
-def start_dialog(question, max_turns=None, order=None):
+def start_dialog(question, max_turns=None, order=None, models=None,
+                 include_context=False):
     q = str(question or "").strip()
     if not q:
         raise ValueError("Пустой вопрос")
@@ -1746,21 +2130,52 @@ def start_dialog(question, max_turns=None, order=None):
             raise ValueError("Неизвестные участники: " + ", ".join(bad))
     else:
         seq = list(DIALOG_ORDER)
-    with DIALOG_LOCK:
-        if DIALOG["running"]:
-            return 409, {"message": "Диалог уже идёт."}
-        DIALOG.update({
-            "running": True,
-            "stop": False,
-            "question": q,
-            "order": seq,
-            "max_turns": mt,
-            "turn": 0,
-            "history": [],
-            "stop_reason": "",
-            "started_at": datetime.now().isoformat(timespec="seconds"),
-            "finished_at": "",
-        })
+    # P4.021: переопределение моделей по участникам (в т.ч. ollama).
+    model_over = {}
+    if models is not None:
+        if not isinstance(models, dict):
+            raise ValueError("models должен быть объектом вида {участник: модель}")
+        for raw_who, raw_model in models.items():
+            who_m = str(raw_who or "").strip().lower()
+            if not who_m:
+                raise ValueError("Пустой участник в models")
+            if who_m not in DIALOG_LABELS:
+                raise ValueError(f"Неизвестный участник в models: {who_m}")
+            if not isinstance(raw_model, str):
+                raise ValueError(f"Модель для {who_m} должна быть строкой")
+            val = raw_model.strip()
+            if not val:
+                raise ValueError(f"Пустая модель для {who_m}")
+            if not DIALOG_MODEL_RE.match(val):
+                raise ValueError(f"Некорректная модель для {who_m}: {val[:60]!r}")
+            model_over[who_m] = val
+    # P4.025: снимок проекта собирается один раз на старте диалога.
+    context_text = dialog_project_context() if include_context else ""
+    # P4.019: диалог и фоновые задачи очереди ui.py взаимно исключаются;
+    # порядок локов JOB_LOCK -> DIALOG_LOCK одинаков с start_background_job.
+    with JOB_LOCK:
+        with DIALOG_LOCK:
+            if CURRENT_JOB["running"] or JOB_QUEUE:
+                return 409, {
+                    "message": "Идёт задача очереди — диалог не запускается одновременно с ней.",
+                }
+            if DIALOG["running"]:
+                return 409, {"message": "Диалог уже идёт."}
+            DIALOG.update({
+                "running": True,
+                "stop": False,
+                "question": q,
+                "order": seq,
+                "models": model_over,
+                "include_context": bool(include_context),
+                "context": context_text,
+                "max_turns": mt,
+                "turn": 0,
+                "history": [],
+                "stop_reason": "",
+                "started_at": datetime.now().isoformat(timespec="seconds"),
+                "finished_at": "",
+            })
     threading.Thread(target=dialog_worker, daemon=True).start()
     return 202, {
         "message": f"Диалог запущен: {len(seq)} участников, до {mt} ходов.",
@@ -1773,8 +2188,12 @@ def stop_dialog():
         if not DIALOG["running"]:
             return 409, {"message": "Диалог не запущен."}
         DIALOG["stop"] = True
+    # P4.020: прерываем активный ход вместе с деревом процессов.
+    killed = dialog_kill_active()
     # dialog_state() берёт ту же лок — выносим за блок, иначе взаимоблокировка.
-    return 202, {"message": "Остановка после текущего хода.", **dialog_state()}
+    msg = ("Остановка диалога: текущий ход прерван." if killed
+           else "Остановка диалога после текущего шага.")
+    return 202, {"message": msg, **dialog_state()}
 
 
 def read_state():
@@ -2261,12 +2680,13 @@ def save_archive(project: str, slug: str, text: str, run: bool):
         if job_id is None:
             # Симметрично start_round_run: копия в inbox не должна лежать
             # необработанной; архивная копия в Вход\ остаётся.
+            busy = job_busy_message()
             with SAVE_LOCK:
                 try:
                     (INBOX / fname).unlink()
                 except OSError:
                     pass
-            return 409, {"message": (prefix + "feed.ps1 уже запущен: файл сохранён в архиве, копия из inbox убрана; запустите позже.").strip()}
+            return 409, {"message": (prefix + f"Не запущено: {busy}: файл сохранён в архиве, копия из inbox убрана; запустите позже.").strip()}
         return 202, {"job_id": job_id, "message": f"{prefix}Запущена задача #{job_id}."}
     msg = prefix + run_feed(sync_only=True) + "\n"
     return 200, {"message": msg.strip()}
@@ -2468,9 +2888,24 @@ class Handler(BaseHTTPRequestHandler):
             with JOB_LOCK:
                 job = dict(CURRENT_JOB)
                 job["queued"] = len(JOB_QUEUE)
+            # P4.032: состояние диалога видно на /queue и в опросе задачи.
+            job["dialog_running"] = dialog_is_running()
             self._send_json(200, job)
         elif parsed.path == "/api/dialog":
-            self._send_json(200, dialog_state())
+            raw_since = (parse_qs(parsed.query).get("since") or [""])[0].strip()
+            if raw_since == "":
+                self._send_json(200, dialog_state())
+                return
+            try:
+                since_n = int(raw_since)
+            except ValueError:
+                self._send_json(400, {"message": "since должен быть целым неотрицательным"})
+                return
+            if since_n < 0:
+                self._send_json(400, {"message": "since должен быть неотрицательным"})
+                return
+            # P4.031: since=N — только ходы с индекса N (клиент дописывает их сам).
+            self._send_json(200, dialog_state(since=since_n))
         elif parsed.path == "/api/file":
             raw = (parse_qs(parsed.query).get("path") or [""])[0]
             target = resolve_allowed_file(raw)
@@ -2562,7 +2997,7 @@ class Handler(BaseHTTPRequestHandler):
                 if payload.get("run"):
                     job_id = start_background_job(sync_only=False, prefix=prefix)
                     if job_id is None:
-                        self._send_json(409, {"message": (prefix + "feed.ps1 уже запущен.").strip()})
+                        self._send_json(409, {"message": (prefix + f"Не запущено: {job_busy_message()}.").strip()})
                         return
                     self._send_json(202, {
                         "job_id": job_id,
@@ -2658,6 +3093,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("question"),
                     payload.get("maxTurns"),
                     payload.get("order"),
+                    payload.get("models"),
+                    bool(payload.get("includeContext")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})
@@ -2669,7 +3106,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/run":
             job_id = start_background_job(sync_only=False)
             if job_id is None:
-                self._send_json(409, {"message": "feed.ps1 уже запущен."})
+                self._send_json(409, {"message": f"Не запущено: {job_busy_message()}."})
                 return
             self._send_json(202, {"job_id": job_id, "message": f"Запущена задача #{job_id}."})
         else:

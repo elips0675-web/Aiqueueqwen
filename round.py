@@ -231,6 +231,8 @@ def _print_dialog(state: dict):
         print(f"--- Ход {h.get('n')}: {h.get('label')} ({h.get('model')}) ---")
         if h.get("ok"):
             print(h.get("text"))
+            if h.get("status_missing"):
+                print("[нет маркера ===STATUS===]")
         elif h.get("skipped"):
             print(f"ПРОПУЩЕНО: {h.get('error')}")
         else:
@@ -239,11 +241,34 @@ def _print_dialog(state: dict):
     print(f"Стоп: {state.get('stop_reason', '')}")
 
 
+def _parse_dialog_models(raw):
+    """P4.021: 'google=model,deepseek=model' -> {участник: модель}."""
+    if not raw:
+        return None
+    models = {}
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(f"models: ожидается участник=модель, получено {part!r}")
+        who, model = part.split("=", 1)
+        who, model = who.strip().lower(), model.strip()
+        if not who or not model:
+            raise ValueError(f"models: пустой участник или модель в {part!r}")
+        models[who] = model
+    return models or None
+
+
 def cmd_dialog(args, ui):
     order = None
     if args.order:
         order = [x.strip() for x in args.order.split(",") if x.strip()]
-    code, result = ui.start_dialog(args.question, args.max_turns, order)
+    models = _parse_dialog_models(getattr(args, "models", None))
+    code, result = ui.start_dialog(
+        args.question, args.max_turns, order, models,
+        bool(getattr(args, "include_context", False)),
+    )
     if code not in (200, 202):
         print(result.get("message") or f"HTTP {code}")
         return 1
@@ -331,7 +356,11 @@ def build_parser():
     dialog.add_argument("--max-turns", dest="max_turns", type=int, default=None,
                         help="лимит ходов (по умолчанию 9)")
     dialog.add_argument("--order", default=None,
-                        help="через запятую: google,deepseek,mimo (по умолчанию так)")
+                        help="через запятую: google,deepseek,mimo (по умолчанию так); ollama — только явно")
+    dialog.add_argument("--models", default=None,
+                        help="переопределение моделей: google=...,deepseek=...,mimo=...,ollama=...")
+    dialog.add_argument("--include-context", dest="include_context", action="store_true",
+                        help="добавить в промт список файлов проекта и git status --short")
     dialog.add_argument("--timeout", type=int, default=1800,
                         help="сколько ждать завершения, с")
     dialog.add_argument("--json", action="store_true")

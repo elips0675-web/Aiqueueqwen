@@ -52,6 +52,15 @@ if "%FAKE_OPENCODE_MODE%"=="dialog-google-fail" (
   echo ===STATUS=== CONTINUE
   exit /b 0
 )
+if "%FAKE_OPENCODE_MODE%"=="dialog-junk" (
+  echo %~3 %~5 >> "%FAKE_DIALOG_LOG%"
+  type "%FAKE_JUNK_FILE%"
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="dialog-child" (
+  powershell -NoProfile -Command "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden; $p.Id | Out-File -FilePath $env:FAKE_CHILD_PID -Encoding ascii; Start-Sleep -Seconds 30"
+  exit /b 0
+)
 if "%FAKE_OPENCODE_MODE%"=="prompt" (
   echo ```text
   echo ===VERDICT===
@@ -91,6 +100,9 @@ def main():
     old_mode = os.environ.get("FAKE_OPENCODE_MODE")
     old_root = os.environ.get("AI_QUEUE_ROOT")
     old_dialog_log = os.environ.get("FAKE_DIALOG_LOG")
+    old_junk_file = os.environ.get("FAKE_JUNK_FILE")
+    old_child_pid = os.environ.get("FAKE_CHILD_PID")
+    old_total_timeout = os.environ.get("DIALOG_TOTAL_TIMEOUT")
     # Лог аргументов фейка держим вне tmp: по нему проверяем, кого звал диалог,
     # и он не должен мешать сверке «диалог не создал ни одного файла».
     dialog_log = Path(tempfile.gettempdir()) / f"ai-queue-dialog-args-{os.getpid()}.log"
@@ -1029,6 +1041,451 @@ def main():
                                      "https://*.google.com/*")),
            "P4.013: в google-ai не описаны запреты схем/localhost или домены google.com")
 
+        # 28. P4.018: очистка ответа google от служебных строк, пустой ответ
+        # после очистки — ошибка хода, status_missing у deepseek/mimo
+        junk_text = (
+            "Ответ google: тема раскрыта.\n"
+            "\n"
+            "Используйте код с осторожностью.\n"
+            "Use code with caution.\n"
+            "[browse] навигация\n"
+            "browse.search(\"запрос\")\n"
+            "browser.open https://example.com\n"
+            "[2026-12-26 10:00:00] debug line\n"
+            "127.0.0.1 - - [26/Dec/2026 10:00:00] \"GET / HTTP/1.1\" 200 -\n"
+            "tools.browse.navigate(x)\n"
+            "\n"
+            "Итог: два тезиса.\n"
+        )
+        junk_file = dlg_log_dir / "junk-response.txt"
+        junk_file.write_text(junk_text, encoding="utf-8", newline="\n")
+        junk_only_file = dlg_log_dir / "junk-only.txt"
+        junk_only_file.write_text(
+            "Используйте код с осторожностью.\n[browser] x\n"
+            "tools.browse.open(1)\n127.0.0.1 - - [x] \"GET /\" 200 -\n",
+            encoding="utf-8", newline="\n",
+        )
+        os.environ["FAKE_JUNK_FILE"] = str(junk_file)
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-junk"
+        dialog_log.unlink(missing_ok=True)
+        st, data = req("POST", "/api/dialog/start", {"question": "очистка ответа", "maxTurns": 2})
+        ok(st == 202 and data["running"], f"старт dialog-junk: {st} {data}")
+        d = wait_dialog()
+        ok(d["turn"] == 2 and [h["who"] for h in d["history"]] == ["google", "deepseek"],
+           f"dialog-junk: ходы {[h.get('who') for h in d.get('history', [])]}")
+        g_txt = d["history"][0]["text"]
+        ok(d["history"][0]["ok"] and "Ответ google: тема раскрыта." in g_txt
+           and "Итог: два тезиса." in g_txt,
+           f"P4.018: потерян полезный текст google: {g_txt!r}")
+        ok(all(x not in g_txt for x in (
+               "Используйте код с осторожностью", "Use code with caution",
+               "[browse]", "browse.search", "browser.open", "tools.browse",
+               "[2026-12-26", "127.0.0.1 - -")),
+           f"P4.018: служебные строки остались в ответе google: {g_txt!r}")
+        ok(d["history"][0]["status_missing"] is False,
+           "у google не должно быть status_missing")
+        ok(d["history"][1]["ok"] and d["history"][1]["status_missing"] is True
+           and d["history"][1]["status"] == "",
+           f"P4.018: deepseek без ===STATUS=== должен иметь status_missing: {d['history'][1]}")
+        os.environ["FAKE_JUNK_FILE"] = str(junk_only_file)
+        ok_clean, txt_clean, err_clean = ui.dialog_turn("google", "только мусор", [])
+        ok(ok_clean is False and txt_clean == "" and "после очистки" in err_clean,
+           f"P4.018: пустой после очистки ответ не стал ошибкой: {ok_clean} {txt_clean!r} {err_clean!r}")
+        ok(ui.dialog_clean_text("deepseek", "[browser] x\nИспользуйте код с осторожностью.")
+           == "[browser] x\nИспользуйте код с осторожностью.",
+           "P4.018: очистка не должна трогать ответы других участников")
+        ok(ui.dialog_status_token("===STATUS=== ПРИНЯТЬ") == "ПРИНЯТЬ"
+           and ui.dialog_status_token("===STATUS=== ACCEPT") == "ACCEPT",
+           "dialog_status_token не распознаёт маркер статуса")
+
+        # 29. P4.031: GET /api/dialog?since=N отдаёт только хвост истории
+        st, full = req("GET", "/api/dialog")
+        ok(st == 200 and full["history_total"] == 2 and len(full["history"]) == 2
+           and full["partial"] is False,
+           f"полный /api/dialog: {st} total={full.get('history_total')} partial={full.get('partial')}")
+        st, tail = req("GET", "/api/dialog?since=1")
+        ok(st == 200 and tail["partial"] is True and tail["reset"] is False
+           and tail["since"] == 1 and tail["history_total"] == 2
+           and [h["n"] for h in tail["history"]] == [2],
+           f"since=1: {st} {tail.get('history')}")
+        st, zero = req("GET", "/api/dialog?since=0")
+        ok(st == 200 and len(zero["history"]) == 2 and zero["partial"] is True,
+           f"since=0: {st} {len(zero.get('history', []))}")
+        st, empty = req("GET", "/api/dialog?since=2")
+        ok(st == 200 and empty["history"] == [] and empty["history_total"] == 2
+           and empty["partial"] is True and empty["reset"] is False,
+           f"since=2: {st} {empty.get('history')}")
+        st, reset = req("GET", "/api/dialog?since=99")
+        ok(st == 200 and reset["reset"] is True and len(reset["history"]) == 2,
+           f"since=99 (сброс): {st} {reset.get('history') and len(reset['history'])}")
+        ok(len(json.dumps(tail, ensure_ascii=False)) < len(json.dumps(full, ensure_ascii=False)),
+           "ответ с since=1 не меньше полного")
+        for bad_q in ("since=abc", "since=-1", "since=1.5"):
+            st, _ = req("GET", "/api/dialog?" + bad_q)
+            ok(st == 400, f"{bad_q}: ожидался 400, получен {st}")
+        archive_html = ui.HTML_ARCHIVE
+        ok("'?since=' + since" in archive_html and "DLG_RENDERED" in archive_html
+           and "Object.assign({}, DLG_LAST, s, {history: hist})" in archive_html,
+           "P4.031: в UI нет инкрементального since-опроса/дописывания ходов")
+
+        # 30. P4.019/P4.032: диалог и фоновые задачи очереди взаимно исключаются
+        def wait_idle_job(timeout=40):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                st_j, job_j = req("GET", "/api/job")
+                if st_j == 200 and not job_j["running"] and not job_j.get("queued"):
+                    return job_j
+                time.sleep(0.25)
+            raise AssertionError("очередь задач не освободилась за отведённое время")
+
+        wait_idle_job()
+        os.environ["FAKE_OPENCODE_MODE"] = "slow"
+        st, data = req("POST", "/api/dialog/start", {"question": "взаимоисключение", "maxTurns": 3})
+        ok(st == 202 and data["running"], f"старт диалога для блокировки очереди: {st} {data}")
+        job = {}
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            st, job = req("GET", "/api/job")
+            if st == 200 and job.get("dialog_running"):
+                break
+            time.sleep(0.2)
+        ok(job.get("dialog_running") is True and job.get("running") is False,
+           f"P4.032: /api/job не показывает dialog_running: {job}")
+        st, run_res = req("POST", "/api/run", {})
+        ok(st == 409 and "диалог" in (run_res.get("message") or "").lower(),
+           f"P4.019: /api/run во время диалога: {st} {run_res}")
+        inbox_dir = tmp / "inbox"
+        inbox_before = {p.name for p in inbox_dir.glob("*")} if inbox_dir.is_dir() else set()
+        st, save_res = req("POST", "/api/archive/save",
+                           {"project": "DlgBusy", "slug": "busy",
+                            "text": "Текст во время диалога", "run": True})
+        ok(st == 409 and "диалог" in (save_res.get("message") or "").lower()
+           and "сохранён в архиве" in (save_res.get("message") or ""),
+           f"P4.019: /api/archive/save run во время диалога: {st} {save_res}")
+        inbox_after = {p.name for p in inbox_dir.glob("*")} if inbox_dir.is_dir() else set()
+        ok(inbox_after == inbox_before,
+           f"P4.019: копия inbox не откатилась при 409: {sorted(inbox_after - inbox_before)}")
+        busy_arch = list((tmp / "Анализ").glob("*/Проекты/DlgBusy/Вход/*busy*.txt"))
+        ok(len(busy_arch) == 1, f"архивная копия при 409 не найдена: {busy_arch}")
+        st, pr = req("POST", "/api/round/prompt",
+                     {"project": "DlgBusy", "round": 1, "base": "1",
+                      "text": "Промт раунда", "run": False})
+        ok(st == 200, f"сохранение промта раунда: {st} {pr}")
+        st, rr = req("POST", "/api/round/prompt",
+                     {"project": "DlgBusy", "round": 1, "base": "1",
+                      "text": "Промт раунда", "run": True})
+        ok(st == 409 and "диалог" in (rr.get("message") or "").lower(),
+           f"P4.019: запуск раунда во время диалога: {st} {rr}")
+        inbox_after2 = {p.name for p in inbox_dir.glob("*")} if inbox_dir.is_dir() else set()
+        ok(inbox_after2 == inbox_before,
+           f"P4.019: раунд оставил копию в inbox при 409: {sorted(inbox_after2 - inbox_before)}")
+        st, stop_res = req("POST", "/api/dialog/stop", {})
+        ok(st == 202, f"стоп диалога: {st} {stop_res}")
+        d = wait_dialog()
+        ok("остановлено" in d["stop_reason"], f"причина остановки диалога: {d['stop_reason']}")
+        st, job = req("GET", "/api/job")
+        ok(st == 200 and job.get("dialog_running") is False,
+           f"P4.032: dialog_running не сброшен после диалога: {job.get('dialog_running')}")
+        st, run_res = req("POST", "/api/run", {})
+        ok(st == 202 and run_res.get("job_id"), f"запуск фоновой задачи: {st} {run_res}")
+        st, dlg_res = req("POST", "/api/dialog/start", {"question": "во время очереди", "maxTurns": 2})
+        ok(st == 409 and "задача очереди" in (dlg_res.get("message") or ""),
+           f"P4.019: диалог во время задачи очереди: {st} {dlg_res}")
+        st, job = req("GET", "/api/job")
+        ok(job.get("dialog_running") is False and job.get("running") is True,
+           f"P4.032: во время задачи очереди dialog_running={job.get('dialog_running')} "
+           f"running={job.get('running')}")
+        wait_job()
+        wait_idle_job()
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        # 31. P4.020: общий дедлайн диалога и завершение дерева процесса при «Стоп»
+        os.environ["DIALOG_TOTAL_TIMEOUT"] = "2"
+        os.environ["FAKE_OPENCODE_MODE"] = "slow"
+        t0 = time.time()
+        st, data = req("POST", "/api/dialog/start", {"question": "общий дедлайн", "maxTurns": 5})
+        ok(st == 202, f"старт диалога с дедлайном: {st} {data}")
+        d = wait_dialog(timeout=30)
+        elapsed = time.time() - t0
+        ok("общий дедлайн" in d["stop_reason"],
+           f"P4.020: ожидался общий дедлайн, получено {d['stop_reason']!r}")
+        ok(d["turn"] == 1 and elapsed < 8,
+           f"P4.020: дедлайн не остановил петлю вовремя: turn={d['turn']} elapsed={elapsed:.1f}s")
+        ok(d["history"][0]["ok"] is False and d["history"][0]["skipped"] is True,
+           f"P4.020: ход по дедлайну должен быть пропущен: {d['history'][0]}")
+        if old_total_timeout is None:
+            os.environ.pop("DIALOG_TOTAL_TIMEOUT", None)
+        else:
+            os.environ["DIALOG_TOTAL_TIMEOUT"] = old_total_timeout
+        ok(abs(ui.dialog_total_timeout() - float(ui.DIALOG_TOTAL_TIMEOUT)) < 0.01,
+           "dialog_total_timeout не возвращается к DIALOG_TOTAL_TIMEOUT без env")
+        child_pid_file = dlg_log_dir / "dialog-child.pid"
+        child_pid_file.unlink(missing_ok=True)
+        os.environ["FAKE_CHILD_PID"] = str(child_pid_file)
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-child"
+        st, data = req("POST", "/api/dialog/start",
+                       {"question": "убить дерево", "maxTurns": 1, "order": ["deepseek"]})
+        ok(st == 202, f"старт dialog-child: {st} {data}")
+        child_pid = ""
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            if child_pid_file.is_file():
+                child_pid = child_pid_file.read_text(encoding="ascii", errors="replace").strip()
+                if child_pid.isdigit():
+                    break
+            time.sleep(0.2)
+        ok(child_pid.isdigit(), f"дочерний ping не запустился/не записал PID: {child_pid!r}")
+        t0 = time.time()
+        st, stop_res = req("POST", "/api/dialog/stop", {})
+        ok(st == 202 and "прерван" in (stop_res.get("message") or ""),
+           f"P4.020: stop_dialog не сообщил о прерывании хода: {st} {stop_res}")
+        d = wait_dialog(timeout=15)
+        ok(time.time() - t0 < 8, "P4.020: остановка диалога ждала завершения дочернего процесса")
+        ok("остановлено" in d["stop_reason"] and d["history"]
+           and d["history"][0]["ok"] is False,
+           f"P4.020: ход после стопа: {d['stop_reason']} {d['history']}")
+        gone = False
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            tl = subprocess.run(["tasklist", "/FI", f"PID eq {child_pid}", "/NH", "/FO", "CSV"],
+                                capture_output=True, text=True, errors="replace")
+            if f'"{child_pid}"' not in tl.stdout:
+                gone = True
+                break
+            time.sleep(0.3)
+        ok(gone, f"P4.020: дочерний ping PID {child_pid} пережил stop_dialog")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+        os.environ.pop("FAKE_CHILD_PID", None)
+        child_pid_file.unlink(missing_ok=True)
+
+        # 32. P4.021/P4.028: модели участников, порядок и локальный ollama
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog"
+        dialog_log.unlink(missing_ok=True)
+        st, data = req("POST", "/api/dialog/start", {
+            "question": "модели", "maxTurns": 2, "order": ["deepseek", "google"],
+            "models": {"deepseek": "opencode/test-model-ds",
+                       "google": "opencode/test-model-g"},
+        })
+        ok(st == 202 and data["models"] == ["opencode/test-model-ds", "opencode/test-model-g"],
+           f"P4.021: старт с моделями: {st} {data.get('models')}")
+        d = wait_dialog()
+        ok([h["who"] for h in d["history"]] == ["deepseek", "google"],
+           f"P4.021: порядок ходов: {[h['who'] for h in d['history']]}")
+        ok([h["model"] for h in d["history"]]
+           == ["opencode/test-model-ds", "opencode/test-model-g"],
+           f"P4.021: модели ходов: {[h['model'] for h in d['history']]}")
+        logged = [ln.split() for ln in
+                  dialog_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                  if ln.strip()]
+        ok(logged == [["queue-readonly", "opencode/test-model-ds"],
+                      ["google-ai", "opencode/test-model-g"]],
+           f"P4.021: фейк получил других агента/модель: {logged}")
+        for bad_models in ([], {"deepseek": 123}, {"deepseek": ""},
+                           {"deepseek": "bad model"}, {"gpt": "opencode/x"},
+                           {"": "opencode/x"}):
+            st, _ = req("POST", "/api/dialog/start", {"question": "тема", "models": bad_models})
+            ok(st == 400, f"P4.021: models={bad_models!r}: ожидался 400, получен {st}")
+        ok(ui.DIALOG_ORDER == ("google", "deepseek", "mimo") and "ollama" not in ui.DIALOG_ORDER,
+           f"P4.028: ollama не должен входить в порядок по умолчанию: {ui.DIALOG_ORDER}")
+        dialog_log.unlink(missing_ok=True)
+        st, data = req("POST", "/api/dialog/start", {
+            "question": "локальный запасной", "maxTurns": 1, "order": ["ollama"]})
+        ok(st == 202, f"P4.028: старт с ollama: {st} {data}")
+        d = wait_dialog()
+        h0 = d["history"][0]
+        ok(h0["who"] == "ollama" and h0["agent"] == "queue-readonly"
+           and h0["model"] == ui.DIALOG_MODELS["ollama"]
+           and "ollama" in h0["label"].lower(),
+           f"P4.028: ход ollama: {h0}")
+        logged = [ln.split() for ln in
+                  dialog_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                  if ln.strip()]
+        ok(logged == [["queue-readonly", ui.DIALOG_MODELS["ollama"]]],
+           f"P4.028: фейк получил {logged}")
+        st, data = req("POST", "/api/dialog/start", {"question": "умолчания", "maxTurns": 1})
+        ok(st == 202, f"старт с умолчаниями: {st} {data}")
+        d = wait_dialog()
+        ok(d["history"][0]["who"] == "google"
+           and d["history"][0]["model"] == ui.DIALOG_MODELS["google"]
+           and d["order"] == ["google", "deepseek", "mimo"]
+           and d["models"] == [ui.DIALOG_MODELS[x] for x in ui.DIALOG_ORDER],
+           f"P4.021: модели/порядок не сбросились к умолчаниям: {d['order']} {d['models']}")
+        ok(ui.DIALOG["models"] == {}, f"P4.021: DIALOG['models'] не очищен: {ui.DIALOG['models']}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+        for needle in ('id="dlg-order"', 'id="dlg-model-google"', 'id="dlg-model-deepseek"',
+                       'id="dlg-model-mimo"', 'id="dlg-model-ollama"', 'id="dlg-context"',
+                       "order: order, models: models, includeContext: includeContext"):
+            ok(needle in archive_html, f"P4.021/P4.025: в HTML_ARCHIVE нет {needle!r}")
+
+        # 32б. round.py dialog: --models, --order ollama, --include-context (CLI)
+        cli_env = os.environ.copy()
+        cli_env["FAKE_OPENCODE_MODE"] = "dialog"
+        cli_log_dir = Path(tempfile.mkdtemp(prefix="ai-queue-cli-dlg-logs-"))
+        try:
+            cli_env["DIALOG_LOG_DIR"] = str(cli_log_dir)
+            r_cli = subprocess.run(
+                [sys.executable, "-B", str(HERE / "round.py"), "--root", str(tmp),
+                 "dialog", "--question", "cli-модели", "--max-turns", "1",
+                 "--order", "ollama", "--models", "ollama=ollama/test-cli:1",
+                 "--include-context", "--timeout", "60", "--json"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env,
+            )
+            ok(r_cli.returncode == 0,
+               f"round.py dialog: rc={r_cli.returncode} {r_cli.stderr[:300]}")
+            out_txt = r_cli.stdout
+            jtxt = out_txt[out_txt.index("{"):] if "{" in out_txt else ""
+            cli_state = json.loads(jtxt) if jtxt else {}
+            ch0 = (cli_state.get("history") or [{}])[0]
+            ok(ch0.get("who") == "ollama" and ch0.get("model") == "ollama/test-cli:1"
+               and cli_state.get("include_context") is True,
+               f"P4.021/P4.025: JSON round.py dialog: {cli_state.get('models')} {ch0}")
+            cli_logs = sorted(cli_log_dir.glob("*_t01_ollama.log"))
+            ok(len(cli_logs) == 1,
+               f"P4.025: лог CLI-хода не найден: {[p.name for p in cli_log_dir.glob('*')]}")
+            if cli_logs:
+                cli_log_txt = cli_logs[0].read_text(encoding="utf-8")
+                ok("Контекст проекта (снимок на старте диалога" in cli_log_txt
+                   and "- agent-prompt.txt" in cli_log_txt
+                   and "Reliability rules" in cli_log_txt,
+                   "P4.025: в промте CLI-диалога нет контекста проекта или правил достоверности")
+                ok("- inbox/" not in cli_log_txt and "Анализ/" not in cli_log_txt,
+                   "P4.025: в контекст проекта попали runtime-каталоги")
+        finally:
+            shutil.rmtree(cli_log_dir, ignore_errors=True)
+
+        # 33. P4.025/P4.034: includeContext только читает ROOT; правила достоверности
+        built_plain = ui.dialog_prompt("deepseek", "тема", [])
+        ok("Reliability rules:" in built_plain and "«не проверено»" in built_plain
+           and "«теория»" in built_plain and "«поиск по базе не вызывался»" in built_plain,
+           "P4.034: в промте нет блока правил достоверности/русских пометок")
+        ok("Контекст проекта" not in built_plain,
+           "P4.025: контекст проекта попал в промт без includeContext")
+        ctx = ui.dialog_project_context()
+        ok("Файлы (относительно корня очереди):" in ctx and "- agent-prompt.txt" in ctx
+           and "- feed.ps1" in ctx,
+           f"P4.025: снимок проекта без файлов ROOT: {ctx[:300]}")
+        ok("- inbox/" not in ctx and "Анализ/" not in ctx and "feed.lock" not in ctx,
+           f"P4.025: в снимок проекта попали runtime-файлы/каталоги: {ctx[:500]}")
+        ok(len(ctx) <= ui.DIALOG_CONTEXT_MAX_CHARS + 32,
+           f"P4.025: контекст проекта не ограничен по размеру: {len(ctx)}")
+        before_ctx = snapshot()
+        os.environ["FAKE_OPENCODE_MODE"] = "dialog-google-fail"
+        dialog_log.unlink(missing_ok=True)
+        st, data = req("POST", "/api/dialog/start", {
+            "question": "контекст проекта", "maxTurns": 1,
+            "order": ["deepseek"], "includeContext": True})
+        ok(st == 202 and data.get("include_context") is True,
+           f"P4.025: старт с includeContext: {st} {data.get('include_context')}")
+        d = wait_dialog()
+        ok(d["include_context"] is True and d["history"][0]["ok"],
+           f"P4.025: ход с контекстом не прошёл: {d['history']}")
+        captured_ctx = dialog_log.read_text(encoding="utf-8", errors="replace")
+        ok("Контекст проекта (снимок на старте диалога" in captured_ctx
+           and "- agent-prompt.txt" in captured_ctx,
+           "P4.025: контекст проекта не попал в промт хода")
+        ok("Reliability rules:" in captured_ctx and "«не проверено»" in captured_ctx,
+           "P4.034: в промте хода нет правил достоверности")
+        after_ctx = snapshot()
+        ok(after_ctx == before_ctx,
+           f"P4.025: includeContext изменил файлы ROOT: {sorted(after_ctx - before_ctx)}")
+        dialog_log.unlink(missing_ok=True)
+        st, data = req("POST", "/api/dialog/start", {
+            "question": "без контекста", "maxTurns": 1, "order": ["deepseek"]})
+        ok(st == 202, f"старт без includeContext: {st} {data}")
+        d = wait_dialog()
+        captured_noctx = dialog_log.read_text(encoding="utf-8", errors="replace")
+        ok("Контекст проекта (снимок на старте диалога" not in captured_noctx,
+           "P4.025: контекст проекта попал в промт без includeContext")
+        ok(d.get("include_context") is False,
+           f"include_context не сброшен: {d.get('include_context')}")
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+        after_noctx = snapshot()
+        ok(after_noctx == before_ctx,
+           f"P4.025: диалог без контекста изменил файлы ROOT: {sorted(after_noctx - before_ctx)}")
+
+        # 34. P4.022/P4.033/P4.031/P4.032: UI — экспорт на клиенте, confirm,
+        # инкрементальное дописывание ходов, индикатор dialog_running на /queue
+        archive_html = ui.HTML_ARCHIVE
+        queue_html = ui.HTML_QUEUE
+        part_export = archive_html[archive_html.index("// P4.022"):
+                                   archive_html.index("function dialogRender")]
+        part_render = archive_html[archive_html.index("function dialogRender"):
+                                   archive_html.index("async function dialogRefresh")]
+        ok(all(x in part_export for x in ("new Blob(", "URL.createObjectURL(",
+                                         "URL.revokeObjectURL(", "a.download", "a.click()",
+                                         "dialogTranscript(")),
+           "P4.022: в UI нет клиентского экспорта через Blob/<a download>")
+        ok("fetch(" not in part_export and "/api/" not in part_export,
+           "P4.022: экспорт транскрипта не должен обращаться к серверу")
+        start_src = archive_html[archive_html.index("async function dialogStart"):
+                                 archive_html.index("async function dialogStop")]
+        ok("confirm(" in start_src
+           and start_src.index("confirm(") < start_src.index("fetch('/api/dialog/start'"),
+           "P4.033: нет confirm() перед повторным стартом диалога")
+        ok(archive_html.count("dialogExport('md')") == 1
+           and archive_html.count("dialogExport('txt')") == 1
+           and "Скачать .md" in archive_html and "Скачать .txt" in archive_html,
+           "P4.022: нет кнопок скачивания .md/.txt")
+        ok('id="dlg-state"' in queue_html and "dialog_running" in queue_html
+           and "refreshActivity" in queue_html
+           and "setInterval(refreshActivity, 3000)" in queue_html,
+           "P4.032: на /queue нет индикатора dialog_running")
+        node = shutil.which("node")
+        if node:
+            export_js = r'''
+let DLG_LAST = {question: 'Тема экспорта', turn: 1, max_turns: 1, labels: ['deepseek flash'], stop_reason: 'лимит ходов', history: [{n: 1, who: 'deepseek', label: 'deepseek flash', model: 'opencode/m', ok: true, text: 'Ответ модели', status_missing: true}]};
+let DLG_RENDERED = 0;
+let saved = {};
+const blobs = [];
+let clicked = null;
+function setMsg(t){ saved.msg = t; }
+global.Blob = class { constructor(parts, opts){ this.text = parts.join(''); this.type = opts && opts.type; blobs.push(this); } };
+global.URL = { createObjectURL: b => 'blob:test', revokeObjectURL: u => { saved.revoked = u; } };
+global.document = {
+  getElementById: () => null,
+  createElement: tag => ({ tag, click(){ clicked = this; }, remove(){ saved.removed = true; } }),
+  body: { appendChild(a){ saved.appended = a; } }
+};
+global.setTimeout = (fn) => { fn(); };
+''' + part_export + r'''
+dialogExport('md');
+if (!blobs[0] || blobs[0].type !== 'text/markdown;charset=utf-8') throw new Error('md blob');
+const md = blobs[0].text;
+if (!md.startsWith('# Диалог: Тема экспорта') || md.split('--- Ход 1: deepseek flash (opencode/m) ---').length !== 2
+    || !md.includes('Ответ модели') || !md.includes('[нет маркера ===STATUS===]')) throw new Error('md content: ' + md);
+if (!clicked || clicked.href !== 'blob:test' || !/^dialog-.*\.md$/.test(clicked.download)) throw new Error('md anchor: ' + JSON.stringify(clicked));
+if (!saved.msg.includes('сохранён на клиенте')) throw new Error('md msg');
+dialogExport('txt');
+if (!blobs[1] || !blobs[1].type.startsWith('text/plain') || !/^dialog-.*\.txt$/.test(clicked.download)) throw new Error('txt export');
+if (!blobs[1].text.startsWith('Диалог: Тема экспорта')) throw new Error('txt content');
+console.log('EXPORT_OK');
+'''
+            render_js = r'''
+let DLG_LAST = null;
+let DLG_RENDERED = 0;
+const outEl = { textContent: '' };
+const stEl = { textContent: '' };
+global.document = { getElementById: id => id === 'dlg-out' ? outEl : (id === 'dlg-status' ? stEl : null) };
+''' + part_export + part_render + r'''
+const mk = (n) => ({n: n, who: 'deepseek', label: 'deepseek flash', model: 'opencode/m', ok: true, text: 'текст-хода-' + n});
+dialogRender({partial: true, reset: false, running: true, question: 'q', turn: 2, max_turns: 9, labels: ['deepseek flash'], history: [mk(1), mk(2)], history_total: 2});
+if ((outEl.textContent.match(/текст-хода-1/g) || []).length !== 1 || !outEl.textContent.includes('текст-хода-2')) throw new Error('render1: ' + outEl.textContent);
+dialogRender({partial: true, reset: false, running: false, question: 'q', turn: 3, max_turns: 9, labels: ['deepseek flash'], history: [mk(3)], history_total: 3, stop_reason: 'лимит ходов'});
+const txt = outEl.textContent;
+if ((txt.match(/текст-хода-1/g) || []).length !== 1 || (txt.match(/текст-хода-2/g) || []).length !== 1
+    || !txt.includes('текст-хода-3') || txt.indexOf('текст-хода-1') > txt.indexOf('текст-хода-3')) throw new Error('render2: ' + txt);
+if (!stEl.textContent.includes('Стоп: лимит ходов')) throw new Error('status: ' + stEl.textContent);
+console.log('INCREMENTAL_OK');
+'''
+            for hname, hsrc, marker in (("ui-export-harness.js", export_js, "EXPORT_OK"),
+                                        ("ui-render-harness.js", render_js, "INCREMENTAL_OK")):
+                hfile = dlg_log_dir / hname
+                hfile.write_text(hsrc, encoding="utf-8", newline="\n")
+                r_h = subprocess.run([node, str(hfile)], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace")
+                ok(r_h.returncode == 0 and marker in r_h.stdout,
+                   f"{hname}: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
@@ -1056,6 +1513,13 @@ def main():
             os.environ.pop("DIALOG_LOG_DIR", None)
         else:
             os.environ["DIALOG_LOG_DIR"] = old_dlg_log_dir
+        for key, old_val in (("FAKE_JUNK_FILE", old_junk_file),
+                             ("FAKE_CHILD_PID", old_child_pid),
+                             ("DIALOG_TOTAL_TIMEOUT", old_total_timeout)):
+            if old_val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_val
         dialog_log.unlink(missing_ok=True)
         shutil.rmtree(dlg_log_dir, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
