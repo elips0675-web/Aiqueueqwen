@@ -1590,7 +1590,7 @@ console.log('INCREMENTAL_OK');
            f"36: вопрос в URL не обрезан до 1000 символов: {len(long_q)}")
 
         # 36б. Mock CDP-сервер: /json/new, WebSocket Runtime.evaluate, /json/close/<id>.
-        cdp_state = {"mode": "ok"}
+        cdp_state = {"mode": "ok", "polls": 0}
         cdp_events = {"new": [], "closed": [], "evaluate": 0, "tabs": 0,
                       "ws_masked": True, "bad": []}
         cdp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1627,12 +1627,24 @@ console.log('INCREMENTAL_OK');
         def _cdp_eval_page():
             if cdp_state["mode"] == "captcha":
                 return {"url": "https://www.google.com/sorry/index?continue=test",
+                        "answer": "",
                         "text": "Our systems have detected unusual traffic from your computer network."}
+            cdp_state["polls"] += 1
+            nav_text = ("Перейти к основному контенту\n"
+                        "Справка по использованию специальных возможностей\n"
+                        "Режим ИИ\nВсе\nКартинки\nВидео\nНовости\nЕщё\nВойти")
+            if cdp_state["polls"] <= 3:
+                # Шапка Google стабилизировалась раньше ответа: контейнер
+                # ответа AI Mode ещё пуст, это не готовый ход.
+                return {"url": "https://www.google.com/search?q=FIFO&udm=50",
+                        "text": nav_text, "answer": ""}
+            answer_text = ("Режим ИИ Google\n"
+                           "FIFO: первый пришёл — первый ушёл.\n"
+                           "Используйте код с осторожностью\n"
+                           "Стек: последний пришёл — первый ушёл.")
             return {"url": "https://www.google.com/search?q=FIFO&udm=50",
-                    "text": ("Режим ИИ Google\n"
-                             "FIFO: первый пришёл — первый ушёл.\n"
-                             "Используйте код с осторожностью\n"
-                             "Стек: последний пришёл — первый ушёл.")}
+                    "text": nav_text + "\n" + answer_text,
+                    "answer": answer_text}
 
         def _cdp_handle_conn(conn):
             try:
@@ -1773,7 +1785,8 @@ console.log('INCREMENTAL_OK');
                              "FIFO: первый пришёл — первый ушёл.\n"
                              "Стек: последний пришёл — первый ушёл.")
             ok(r_text == expected_text
-               and "Используйте код с осторожностью" not in r_text,
+               and "Используйте код с осторожностью" not in r_text
+               and "Перейти к основному контенту" not in r_text,
                f"36: очистка ответа CDP: {r_text!r}")
             ok(cdp_events["closed"] == ["tab-1"],
                f"36: вкладка CDP не закрыта: {cdp_events['closed']}")
@@ -1837,6 +1850,9 @@ console.log('INCREMENTAL_OK');
                and hist[0]["ok"] is False and hist[0]["skipped"] is True
                and "капчу" in hist[0]["error"],
                f"36: ход google с капчей не помечен skipped: {hist[:1]}")
+            ok(len(hist) == 2 and hist[0]["agent"] == "chrome-cdp"
+               and hist[0]["model"] == cdp_base,
+               f"36: history[0] не отражает CDP-транспорт: {hist[:1]}")
             ok(len(hist) == 2 and hist[1]["who"] == "deepseek"
                and hist[1]["ok"] is True
                and d["stop_reason"] == "достигнут лимит ходов (2)",

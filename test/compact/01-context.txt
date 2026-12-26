@@ -43,19 +43,22 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 383 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 384 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
 placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
 найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
 `WinError 267`; сценарий 36: прямой CDP-транспорт хода `google` через
-локальный mock CDP — нормальный ответ, капча, `skipped` и продолжение
-диалога, отказ не-loopback URL до сети); волна 6
+локальный mock CDP — нормальный ответ с готовностью по контейнеру ответа
+AI Mode, капча, `skipped` и продолжение диалога, отказ не-loopback URL до
+сети); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
 limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue dialog` —
 exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
 `ok: true`), но при запущенном `opencode-desktop` браузер к CLI-сессии не
 подключён (`browser:* deny`, `skill:browser deny`, attach 400/499), поэтому
-P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
+P4.016/P4.017 на тот момент оставлены открытыми; живой CDP-прогон
+26.12.2026 на Chrome 159 прошёл (см. сценарий 36 в §7), но пункты пока
+открыты до проверки качества очистки ответа. Правки аудита 26.12.2026 (без изменения
 счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
 причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
 `job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
@@ -71,13 +74,13 @@ Google ↔ deepseek ↔ mimo»:
 промт пишется во временный `.prompt` в `%TEMP%` и удаляется в `finally`.
 Ход `google` может идти и напрямую через Chrome DevTools Protocol
 (`DIALOG_GOOGLE_CDP_URL`, только loopback; см. §7): Python сам открывает
-Google AI Mode в отдельном Chrome, без opencode, квоты и tool calling; на
-живом Chrome с Google AI Mode этот режим ещё не прогонялся.
+Google AI Mode в отдельном Chrome, без opencode, квоты и tool calling; живой
+прогон 26.12.2026 на Chrome 159 прошёл (реальный ответ Google AI Mode).
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
-Открытые пункты: P4.016, P4.017 (не проверено на живом стенде — нужен
-OpenCode Desktop со встроенным браузером и реальный LLM)
-(закрыты P3.001–P3.013, P4.001–P4.036) — всего
+Открытые пункты: P4.016, P4.017 (живой CDP-прогон 26.12.2026 на Chrome 159
+прошёл; оставлены открытыми до проверки качества очистки ответа Google AI
+Mode и отдельного закрытия) (закрыты P3.001–P3.013, P4.001–P4.036) — всего
 `открыто / закрыто: 2 / 68`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
@@ -135,7 +138,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.016, P4.017 — не проверено на живом стенде; 2 / 68) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.016, P4.017 — живой CDP-прогон 26.12.2026 прошёл, открыты до проверки очистки; 2 / 68) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -449,12 +452,16 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   RFC 6455 поверх `socket`) делает `PUT /json/new?<encoded target>` (fallback
   `GET`), подключается к `webSocketDebuggerUrl` (тоже loopback), раз в 0.5 с
   в пределах таймаута шлёт `Runtime.evaluate` с `returnByValue: true`
-  (`location.href`, `document.body.innerText`); при капче/согласии (`/sorry/`,
+  (`location.href`, `document.body.innerText` и текст контейнера ответа
+  `#aim-chrome-initial-inline-async-container`); при капче/согласии (`/sorry/`,
   `unusual traffic`, `recaptcha`, `Before you continue`, «Прежде чем перейти»)
   сразу ошибка «Google запросил капчу или подтверждение согласия»; ждёт
-  непустой текст >= 20 символов, совпавший в двух замерах >= 1.0 с, чистит
-  `dialog_clean_text("google", raw_text)` (пустой остаток — ошибка), в
-  `finally` закрывает вкладку `GET /json/close/<id>`. Целевой URL
+  непустой текст контейнера ответа >= 20 символов, совпавший в двух замерах
+  >= 1.0 с, чистит `dialog_clean_text("google", answer_text)` (пустой
+  остаток — ошибка), в `finally` закрывает вкладку `GET /json/close/<id>`.
+  Готовность определяется по контейнеру ответа, а не по всему
+  `body.innerText`: на живом Chrome 159 шапка/меню Google стабилизируются
+  раньше ответа AI Mode. Целевой URL
   (`dialog_google_url_ok`): база `DIALOG_GOOGLE_SEARCH_BASE` (по умолчанию
   `https://www.google.com/search`), только текст `question` (<= 1000 симв.,
   без файлов/базы знаний) → `?q=<encoded>&udm=50`; при стандартной базе
@@ -465,9 +472,16 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   (P4.024). Отдельный Chrome запускается один раз:
   `chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`,
   затем `DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222`; без переменной —
-  прежний путь `opencode run --agent google-ai`. На живом Chrome + Google AI
-  Mode режим **не проверялся** (P4.016/P4.017 открыты), автотест — сценарий
-  36 `test-ui.py` на mock CDP `127.0.0.1:0`.
+  прежний путь `opencode run --agent google-ai`. Живой прогон 26.12.2026 на
+  Chrome 159 (`--remote-debugging-port=9222`, профиль
+  `%TEMP%\chrome-aimode`): `round.py --root E:\Aiqueue dialog --question
+  "Чем отличается FIFO-очередь от стека?" --order google,ollama --max-turns 2
+  --json` — exit 0, `history[0]` (`agent: chrome-cdp`,
+  `model: http://127.0.0.1:9222`, `ok: true`) с реальным ответом Google AI
+  Mode, `history[1]` — `ollama/qwen2.5-coder:14b`; в ROOT новых
+  `.txt`/`.prompt` нет. P4.016/P4.017 пока открыты — закрытие после проверки
+  качества очистки ответа; автотест — сценарий 36 `test-ui.py` на mock CDP
+  `127.0.0.1:0`.
   Порядок по умолчанию — `DIALOG_ORDER = ("google", "deepseek", "mimo")`;
   локальный запасной `ollama` (агент `queue-readonly`, модель
   `ollama/qwen2.5-coder:14b`, метка «ollama (локально)») в него не входит и
@@ -797,7 +811,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **383 проверки**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **384 проверки**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -906,18 +920,38 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 36: прямой CDP-транспорт хода `google` на локальном mock CDP (HTTP + WebSocket
 RFC 6455 на `127.0.0.1:0`): фильтры `dialog_cdp_base_ok` (только loopback) и
 `dialog_google_url_ok` (`https://www.google.com/*`/`*.google.com`, запрет
-`file://`/`chrome://`/чужих доменов, обрезка `q` до 1000 симв.); нормальный
-ход `dialog_turn("google", …)` возвращает очищенный текст (служебная строка
-удалена), вкладка закрыта (`/json/close/tab-1`), `/json/new` — `PUT` с
-`?q=…&udm=50`, клиентские WS-кадры маскированы, `Runtime.evaluate` с
-`returnByValue: true`, лог хода `agent: chrome-cdp` / `exit_code: 0`, в ROOT
-ни одного нового файла и opencode не вызывался; капча/`/sorry/` даёт
-`ok=False` с ошибкой про капчу, вкладка закрыта, лог `exit_code: cdp_error`;
-в `dialog_worker` ход google с капчей получает `skipped: true`, а диалог
-продолжается к deepseek; не-loopback `DIALOG_GOOGLE_CDP_URL`
-(`http://evil.example:9222`) отклоняется до сети (соединение запрещено
-подменой `socket.create_connection`); `check.cmd` — exit 0; снимок пересобран
-(`build-test-snapshot.py` — exit 0).
+`file://`/`chrome://`/чужих доменов, обрезка `q` до 1000 симв.); mock сначала
+три опроса отдаёт уже стабильную шапку Google с пустым контейнером ответа
+`#aim-chrome-initial-inline-async-container` и только потом ответ; нормальный
+ход `dialog_turn("google", …)` ждёт контейнер ответа, возвращает очищенный
+текст без шапки и служебной строки, вкладка закрыта (`/json/close/tab-1`),
+`/json/new` — `PUT` с `?q=…&udm=50`, клиентские WS-кадры маскированы,
+`Runtime.evaluate` с `returnByValue: true`, лог хода `agent: chrome-cdp` /
+`exit_code: 0`, в ROOT ни одного нового файла и opencode не вызывался;
+капча/`/sorry/` даёт `ok=False` с ошибкой про капчу, вкладка закрыта, лог
+`exit_code: cdp_error`; в `dialog_worker` ход google с капчей получает
+`skipped: true`, а диалог продолжается к deepseek, `history[0]` содержит
+`agent: chrome-cdp` и `model: cdp_base`; не-loopback
+`DIALOG_GOOGLE_CDP_URL` (`http://evil.example:9222`) отклоняется до сети
+(соединение запрещено подменой `socket.create_connection`); `check.cmd` —
+exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
+Живой CDP-прогон 26.12.2026 (Chrome 159.0.8154.113, запущен отдельно с
+`--remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`,
+`DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222`): `round.py --root E:\Aiqueue
+dialog --question "Чем отличается FIFO-очередь от стека?" --order google,ollama
+--max-turns 2 --json` — exit 0 за 8 с, `history[0]`: `agent: chrome-cdp`,
+`model: http://127.0.0.1:9222`, `ok: true`, `skipped: false`, реальный ответ
+Google AI Mode (FIFO/LIFO, таблица, источники); `history[1]`:
+`ollama/qwen2.5-coder:14b`, `ok: true`; в ROOT новых `.txt`/`.prompt` нет,
+лог хода `t01_google.log` — `agent: chrome-cdp`, `exit_code: 0`. Первая
+попытка до правки показала баг: `body.innerText` стабилизировался на шапке
+Google («Перейти к основному контенту… Войти») раньше ответа и ход вернул
+только меню; исправлено ожиданием контейнера
+`#aim-chrome-initial-inline-async-container` (`answer` в `Runtime.evaluate`).
+P4.016/P4.017 оставлены открытыми до проверки качества очистки
+(`dialog_clean_text("google", …)` пока сохраняет строку «Ответ в режиме ИИ,
+исходный запрос: …», маркеры «[Начало выделения]»/«[Конец выделения]»,
+«Ещё 4» и список источников).
 Живого прогона диалога с настоящим LLM на момент волн 4–5 **не было** —
 `dialog_turn` проверялся только подменным `opencode.cmd`; поведение `--file` в
 реальном CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон
@@ -937,8 +971,9 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 `ok: true` с реальным ответом; `opencode-desktop` запущен, но к CLI-сессии
 браузер не подключён (`browser:* deny`, `skill:browser deny`, attach 400/499),
 проба `google-ai` с `ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без
-вывода). P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом
-стенде», счётчик — `2 / 68`.
+вывода). На тот момент P4.016/P4.017 оставлены открытыми с пометкой «не
+проверено на живом стенде», счётчик — `2 / 68`; затем живой CDP-прогон
+26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), пункты пока не закрыты.
 
 ## 8. Замеченные особенности и вопросы для аудита
 

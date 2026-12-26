@@ -1602,6 +1602,10 @@ DIALOG_GOOGLE_CDP_ENV = "DIALOG_GOOGLE_CDP_URL"
 DIALOG_GOOGLE_SEARCH_BASE_ENV = "DIALOG_GOOGLE_SEARCH_BASE"
 DIALOG_GOOGLE_SEARCH_BASE_DEFAULT = "https://www.google.com/search"
 DIALOG_GOOGLE_QUESTION_MAX = 1000
+# Живой Chrome 159 (26.12.2026): шапка/меню Google стабилизируются в body
+# раньше самого ответа, поэтому готовность хода CDP определяет по непустому
+# тексту контейнера ответа AI Mode, а не по всему body.innerText.
+DIALOG_GOOGLE_ANSWER_SELECTOR = "#aim-chrome-initial-inline-async-container"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 DIALOG = {
@@ -1844,6 +1848,17 @@ def dialog_cdp_base_ok(url):
     if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
         return False, "", "CDP URL должен быть без пути, query, fragment и учётных данных"
     return True, f"http://{host}:{port}", ""
+
+
+def dialog_google_cdp_target() -> str:
+    """База CDP для хода google, если задан DIALOG_GOOGLE_CDP_URL, иначе ''.
+    Невалидный URL возвращается как есть — его отклонит dialog_google_cdp_turn
+    с понятной ошибкой до сетевого запроса (лог при этом всё равно chrome-cdp)."""
+    raw = (os.environ.get(DIALOG_GOOGLE_CDP_ENV) or "").strip()
+    if not raw:
+        return ""
+    ok, norm, _err = dialog_cdp_base_ok(raw)
+    return norm if ok else raw
 
 
 def dialog_google_search_base() -> str:
@@ -2099,16 +2114,24 @@ def dialog_google_cdp_turn(question, timeout):
         req_id = 0
         stable_text = None
         stable_at = 0.0
+        eval_expr = (
+            "(() => {"
+            " const el = document.querySelector("
+            + json.dumps(DIALOG_GOOGLE_ANSWER_SELECTOR) + ");"
+            " return {url: location.href,"
+            " text: document.body ? document.body.innerText : '',"
+            " answer: el ? el.innerText : ''};"
+            "})()"
+        )
         while True:
             if dialog_stop_requested():
                 return False, "", "остановлено вручную"
             if time.monotonic() >= deadline:
                 return False, "", f"ход Режим ИИ Google (Chrome CDP) не завершился за {limit:g} с"
             req_id += 1
-            expr = "(() => ({url: location.href, text: document.body ? document.body.innerText : ''}))()"
             payload = json.dumps({
                 "id": req_id, "method": "Runtime.evaluate",
-                "params": {"expression": expr, "returnByValue": True},
+                "params": {"expression": eval_expr, "returnByValue": True},
             }).encode("utf-8")
             _ws_send_frame(ws, payload)
             resp = _cdp_wait_response(ws, req_id, deadline)
@@ -2121,6 +2144,12 @@ def dialog_google_cdp_turn(question, timeout):
                 val = {}
             page_url = str(val.get("url") or "")
             raw_text = str(val.get("text") or "")
+            # Ответ — из контейнера AI Mode; body.innerText используется только
+            # для капчи/согласия и как fallback, если поля answer нет (старый mock).
+            if "answer" in val:
+                answer_text = str(val.get("answer") or "")
+            else:
+                answer_text = raw_text
             low_url = page_url.lower()
             low_text = raw_text.lower()
             if ("/sorry/" in low_url or "unusual traffic" in low_text
@@ -2128,15 +2157,15 @@ def dialog_google_cdp_turn(question, timeout):
                     or "прежде чем перейти" in low_text):
                 return False, "", "Google запросил капчу или подтверждение согласия"
             now = time.monotonic()
-            if len(raw_text.strip()) >= 20:
+            if len(answer_text.strip()) >= 20:
                 # Два замера подряд с интервалом >= 1.0 с совпадают.
-                if stable_text is not None and raw_text == stable_text and now - stable_at >= 1.0:
-                    cleaned = dialog_clean_text("google", raw_text)
+                if stable_text is not None and answer_text == stable_text and now - stable_at >= 1.0:
+                    cleaned = dialog_clean_text("google", answer_text)
                     if not cleaned:
                         return False, "", "пустой ответ Google AI Mode после очистки служебных строк"
                     return True, cleaned, ""
-                if stable_text is None or raw_text != stable_text:
-                    stable_text = raw_text
+                if stable_text is None or answer_text != stable_text:
+                    stable_text = answer_text
                     stable_at = now
             else:
                 stable_text = None
@@ -2254,14 +2283,13 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
     err = ""
     error_msg = ""
     tmp_path = ""
-    cdp_env = (os.environ.get(DIALOG_GOOGLE_CDP_ENV) or "").strip()
-    if who == "google" and cdp_env:
+    cdp_env = dialog_google_cdp_target() if who == "google" else ""
+    if cdp_env:
         # Ход google напрямую через Chrome DevTools Protocol: без opencode,
         # без tool calling, без .prompt/.txt-файлов и без записи в ROOT.
         # Штатный finally-лог хода сохраняется (agent=chrome-cdp).
-        _, cdp_model, _ = dialog_cdp_base_ok(cdp_env)
         agent = "chrome-cdp"
-        model = cdp_model or cdp_env
+        model = cdp_env
         try:
             if dialog_stop_requested():
                 error_msg = "остановлено вручную"
@@ -2456,6 +2484,7 @@ def dialog_worker():
                     break
                 turn_timeout = min(DIALOG_TURN_TIMEOUT, max(1.0, remaining))
             model = models.get(who) or DIALOG_MODELS.get(who, "")
+            cdp_target = dialog_google_cdp_target() if who == "google" else ""
             ok, text, err = dialog_turn(
                 who, question, history, timeout=turn_timeout, turn_no=idx + 1,
                 model=model, context_text=context_text,
@@ -2465,8 +2494,8 @@ def dialog_worker():
                 "n": idx + 1,
                 "who": who,
                 "label": DIALOG_LABELS.get(who, who),
-                "agent": DIALOG_AGENTS.get(who, ""),
-                "model": model,
+                "agent": ("chrome-cdp" if cdp_target else DIALOG_AGENTS.get(who, "")),
+                "model": (cdp_target or model),
                 "ok": ok,
                 "skipped": bool(not ok and who == "google"),
                 "text": text,
