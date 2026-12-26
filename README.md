@@ -342,7 +342,12 @@ browser`); доступ к `mcp-kb` и файлам, запись, shell, webfet
 per-URL permissions). В CLI без подключённого desktop-браузера каталог
 `browser` отключается самим OpenCode, поэтому живой прогон `google-ai`
 требует запущенного OpenCode Desktop/Chrome и остаётся ручной проверкой
-(P4.016/P4.017).
+(P4.016/P4.017). Проверка 26.12.2026: `opencode-cli.exe mcp list` — `✓ mcp-kb
+connected` (exit 0), но реальный `opencode run --agent google-ai --model
+opencode/deepseek-v4.1-flash-free --file …` завершился `Error: Free usage limit
+reached. Connect a provider or subscribe to OpenCode Go to keep going, or
+switch models.` (exit 1) — живого LLM-прогона не было, P4.016/P4.017 остаются
+открытыми с пометкой «не проверено на живом стенде».
 
 Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
 очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на

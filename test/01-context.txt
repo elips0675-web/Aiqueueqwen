@@ -41,8 +41,10 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 332 проверок (сценарии 28–34, включая Node-харнессы UI); открытыми
-остались P4.016/P4.017 (живой стенд).
+расширен до 332 проверок (сценарии 28–34, включая Node-харнессы UI); волна 6
+(живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
+limit reached` (exit 1), поэтому P4.016/P4.017 оставлены открытыми с пометкой
+«не проверено на живом стенде».
 Главное новое — диалог «Режим ИИ
 Google ↔ deepseek ↔ mimo»:
 оркестратор в `ui.py` (`DIALOG` под `DIALOG_LOCK`) гонит участников по кругу,
@@ -827,7 +829,12 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Жи�
 `✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
 подтвердили разбор `opencode.jsonc` и deny-by-default правила, а в CLI без
 desktop-браузера каталог `browser` отключён — живой стенд остаётся на
-P4.016/P4.017 (не проверено на живом стенде).
+P4.016/P4.017. Волна 6 (26.12.2026): `opencode-cli.exe mcp list` → `✓ mcp-kb
+connected` (exit 0), но реальный `opencode run --agent google-ai --model
+opencode/deepseek-v4.1-flash-free --file <tmp>` завершился за 1 с с `Error:
+Free usage limit reached. Connect a provider or subscribe to OpenCode Go to
+keep going, or switch models.` (exit 1) — живого LLM-прогона не было,
+P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде».
 
 ## 8. Замеченные особенности и вопросы для аудита
 
