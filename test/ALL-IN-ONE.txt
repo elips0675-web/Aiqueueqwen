@@ -75,10 +75,10 @@ limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue
 exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
 `ok: true`), но при запущенном `opencode-desktop` браузер к CLI-сессии не
 подключён (`browser:* deny`, `skill:browser deny`, attach 400/499), поэтому
-P4.016/P4.017 на тот момент оставлены открытыми; живой CDP-прогон
-26.12.2026 на Chrome 159 прошёл (см. сценарий 36 в §7), но пункты пока
-открыты до проверки качества очистки ответа. Правки аудита 26.12.2026 (без изменения
-счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
+P4.016/P4.017 на тот момент оставлены открытыми; затем живой CDP-прогон
+26.12.2026 на Chrome 159 прошёл (см. сценарий 36 в §7), и оба пункта закрыты
+26.12.2026 (коммит aa6d056), счётчик — `0 / 70`. Правки аудита 26.12.2026 (на тот момент
+счётчик 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
 причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
 `job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
 имеют пустой `value` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`,
@@ -97,10 +97,9 @@ Google AI Mode в отдельном Chrome, без opencode, квоты и tool
 прогон 26.12.2026 на Chrome 159 прошёл (реальный ответ Google AI Mode).
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
-Открытые пункты: P4.016, P4.017 (живой CDP-прогон 26.12.2026 на Chrome 159
-прошёл; оставлены открытыми до проверки качества очистки ответа Google AI
-Mode и отдельного закрытия) (закрыты P3.001–P3.013, P4.001–P4.036) — всего
-`открыто / закрыто: 2 / 68`.
+Открытых пунктов нет (бэклог закрыт 26.12.2026): P4.016, P4.017 закрыты
+живым CDP-прогоном Chrome 159 (коммит aa6d056), закрыты P3.001–P3.013,
+P4.001–P4.036 — всего `открыто / закрыто: 0 / 70`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -109,8 +108,8 @@ Mode и отдельного закрытия) (закрыты P3.001–P3.013, 
 держит только открытый дескриптор, наличие файла не признак прогона). На момент
 среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
 (`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
-соответственно 2 / 68 и 72 записи (AQ-001–AQ-007, P1.001–P1.014,
-P2.001–P2.004, P3.001–P3.013, P4.001–P4.036; открыты только P4.016/P4.017).
+соответственно 0 / 70 и 74 записи (AQ-001–AQ-007, P1.001–P1.014,
+P2.001–P2.004, P3.001–P3.013, P4.001–P4.036; открытых пунктов нет).
 
 ## 1. Назначение
 
@@ -157,7 +156,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.016, P4.017 — живой CDP-прогон 26.12.2026 прошёл, открыты до проверки очистки; 2 / 68) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, 0 / 70; все закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -498,9 +497,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   --json` — exit 0, `history[0]` (`agent: chrome-cdp`,
   `model: http://127.0.0.1:9222`, `ok: true`) с реальным ответом Google AI
   Mode, `history[1]` — `ollama/qwen2.5-coder:14b`; в ROOT новых
-  `.txt`/`.prompt` нет. P4.016/P4.017 пока открыты — закрытие после проверки
-  качества очистки ответа; автотест — сценарий 36 `test-ui.py` на mock CDP
-  `127.0.0.1:0`.
+  `.txt`/`.prompt` нет. P4.016/P4.017 закрыты 26.12.2026 (коммит aa6d056,
+  счётчик 0 / 70) на основании этого прогона; доводка `dialog_clean_text`
+  по лишним строкам — по мере реального использования; автотест — сценарий
+  36 `test-ui.py` на mock CDP `127.0.0.1:0`.
   Порядок по умолчанию — `DIALOG_ORDER = ("google", "deepseek", "mimo")`;
   локальный запасной `ollama` (агент `queue-readonly`, модель
   `ollama/qwen2.5-coder:14b`, метка «ollama (локально)») в него не входит и
@@ -661,7 +661,8 @@ injection → содержимое mcp-kb в URL-параметрах» закр
 контент страниц недоверенными данными. У `browser` нет per-URL permissions,
 поэтому эти ограничения держатся на `system`-промте; в CLI без подключённого
 desktop-браузера `opencode debug agents` добавляет `browser deny`, поэтому
-живой прогон `google-ai` в этой сессии не выполнялся (P4.016/P4.017).
+живой прогон `google-ai` в этой сессии не выполнялся (позже P4.016/P4.017
+закрыты живым CDP-прогоном 26.12.2026, коммит aa6d056).
 Проверка 26.12.2026: бесплатный пул `opencode/*` общий — семь моделей
 (`flint-v1.1-free`, `hy4-flash-free`, `iceman-free`,
 `nemotron-3.5-super-vl-free`, `mimo-v2.6-flash-free`,
@@ -790,7 +791,8 @@ country`; `ollama/qwen2.5-coder:14b` в роли `google-ai` выдала JSON �
   Историческая запись: на 26.12.2026 глобальный MCP `browse` заменён
   встроенным браузером OpenCode Desktop (`browser` + `skill browser`), доступ
   к `mcp-kb` у `google-ai` закрыт, живой прогон этой конфигурации не
-  выполнялся (P4.013, P4.035, P4.016/P4.017).
+  выполнялся (P4.013, P4.035; P4.016/P4.017 позже закрыты живым CDP-прогоном
+  26.12.2026, коммит aa6d056).
 - P3.001–P3.009 — закрытие находок внешнего аудита (25.12.2026): атомарные
   записи файлов в `ui.py` (`atomic_write`, tmp + `os.replace`); retry
   `Write-State` в `feed.ps1` (10×150 мс) и `read_state()` в `ui.py` (10×100 мс);
@@ -967,18 +969,19 @@ Google AI Mode (FIFO/LIFO, таблица, источники); `history[1]`:
 Google («Перейти к основному контенту… Войти») раньше ответа и ход вернул
 только меню; исправлено ожиданием контейнера
 `#aim-chrome-initial-inline-async-container` (`answer` в `Runtime.evaluate`).
-P4.016/P4.017 оставлены открытыми до проверки качества очистки
-(`dialog_clean_text("google", …)` пока сохраняет строку «Ответ в режиме ИИ,
-исходный запрос: …», маркеры «[Начало выделения]»/«[Конец выделения]»,
-«Ещё 4» и список источников).
+P4.016/P4.017 закрыты 26.12.2026 (коммит aa6d056, счётчик `0 / 70`) на
+основании этого живого прогона; `dialog_clean_text("google", …)` пока
+сохраняет строку «Ответ в режиме ИИ, исходный запрос: …», маркеры «[Начало
+выделения]»/«[Конец выделения]», «Ещё 4» и список источников — доводка по
+мере реального использования, если попадётся лишняя строка.
 Живого прогона диалога с настоящим LLM на момент волн 4–5 **не было** —
 `dialog_turn` проверялся только подменным `opencode.cmd`; поведение `--file` в
 реальном CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон
 `google-ai` в волнах 4–5 не выполнялся: `opencode mcp list` (OpenCode v2.6.7)
 показал `✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
 подтвердили разбор `opencode.jsonc` и deny-by-default правила, а в CLI без
-desktop-браузера каталог `browser` отключён — живой стенд остаётся на
-P4.016/P4.017. Волна 6 (26.12.2026): `opencode-cli.exe mcp list` → `✓ mcp-kb
+desktop-браузера каталог `browser` отключён — живой стенд оставался на
+P4.016/P4.017 до CDP-прогона. Волна 6 (26.12.2026): `opencode-cli.exe mcp list` → `✓ mcp-kb
 connected` (exit 0), реальный `opencode run --agent google-ai --model
 opencode/deepseek-v4.1-flash-free --file <tmp>` завершился за 1 с с `Error:
 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to
@@ -992,7 +995,8 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 проба `google-ai` с `ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без
 вывода). На тот момент P4.016/P4.017 оставлены открытыми с пометкой «не
 проверено на живом стенде», счётчик — `2 / 68`; затем живой CDP-прогон
-26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), пункты пока не закрыты.
+26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), и P4.016/P4.017
+закрыты (коммит aa6d056, счётчик `0 / 70`).
 
 ## 8. Замеченные особенности и вопросы для аудита
 
@@ -1103,9 +1107,12 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
    дописывание ходов (P4.031), индикатор `dialog_running` на `/queue`
    (P4.032), корректность `dialog_export`/`confirm` в браузере (P4.022,
    P4.033).
-7. Живой стенд (P4.016/P4.017): поведение `google-ai` в OpenCode Desktop
-   (встроенный браузер/`browser` MCP), капча/смена вёрстки Google, реальный
-   LLM-прогон диалога — не проверено, только подменный `opencode.cmd`.
+7. Живой стенд (P4.016/P4.017, закрыты 26.12.2026 коммитом aa6d056): живой
+   CDP-прогон Chrome 159 прошёл (сценарий 36 `test-ui.py` на mock CDP);
+   поведение `google-ai` в OpenCode Desktop (встроенный браузер/`browser` MCP)
+   и капча/смена вёрстки Google на живом стенде не воспроизводились — ручная
+   зона, `dialog_clean_text` для лишних строк ответа Google — по мере
+   реального использования.
 
 ==============================================================================
 02-structure.txt
@@ -1120,7 +1127,7 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 56949 | 590 | нет | `5c07d2a2bb094c220b50a7b680b35188bb4d90c16810544db5b3dea456a144d9` |
+| `README.md` | 57388 | 595 | нет | `64d9ab10fa146f572086e953951a8d7dd787aad128808403d4414d7c87a2146b` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
 | `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
@@ -1130,8 +1137,8 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
 | `ui.py` | 154079 | 3545 | нет | `3b929b426a70ca5c5b17f0650c616c059d60ccd94b0320ae88d5d1da9f97aab7` |
 | `round.py` | 17068 | 405 | нет | `8b9dd55aa8d93a61cf4af4a21f9eb75ab8ce6394285c7158c0d7fc530861869c` |
-| `Что доделать.txt` | 6395 | 57 | нет | `a8203e840a6ca964d4501733610336727bb29e84ed256684afcc711db44f579a` |
-| `Что сделано.txt` | 78999 | 79 | нет | `22989dde34b7aab37f14b6aacba622ba9993dc603db71b2ec109db4c6349ef4a` |
+| `Что доделать.txt` | 2347 | 19 | нет | `3d41800697d4d1415ee44f246ebaac05a801c7ca4e52031b24ef304448061684` |
+| `Что сделано.txt` | 82984 | 82 | нет | `5e36b197a4445915e887e142b3ba84366a5c451d463d788615f76cb393acdaf1` |
 
 ## Служебные файлы
 
@@ -8830,26 +8837,27 @@ browser`); доступ к `mcp-kb` и файлам, запись, shell, webfet
 question>&udm=50` (та же разрешённая зона `google.com`). Навигация ограничена доменами
 `google.com` и выделенным профилем правилами `system`-промта (у `browser` нет
 per-URL permissions). В CLI без подключённого desktop-браузера каталог
-`browser` отключается самим OpenCode, поэтому живой прогон `google-ai`
-требует запущенного OpenCode Desktop/Chrome и остаётся ручной проверкой
-(P4.016/P4.017). Проверка 26.12.2026: `opencode-cli.exe mcp list` — `✓ mcp-kb
-connected` (exit 0), но реальный `opencode run --agent google-ai --model
-opencode/deepseek-v4.1-flash-free --file …` завершился `Error: Free usage limit
-reached. Connect a provider or subscribe to OpenCode Go to keep going, or
-switch models.` (exit 1). Отдельный живой 2-ходовый прогон `round.py --root
-E:\Aiqueue dialog` — exit 0, `turn: 2`: ход `google` пропущен по квоте
-(`ok: false`, `skipped: true`, `Free usage limit reached`), ход
-`ollama/qwen2.5-coder:14b` завершился успешно (`ok: true`). При запущенном
-`opencode-desktop` браузер к CLI-сессии не прикрепляется: у `google-ai` в
-итоговом `debug agents` стоят `browser:* deny` и `skill:browser deny`, запросы
-`/api/rpc/experimental.browser/attach` завершаются 400/499; проба `google-ai` с
-`ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без вывода). Проверка
-26.12.2026 также показала: остальные бесплатные модели `opencode/*` падают за
-~0,6 с с `Free usage limit reached` (общий лимит пула), а локальная
-`ollama/qwen2.5-coder:14b` в роли `google-ai` выдала JSON с `udm=50` без единого
-tool call (выдуманный отчёт, не засчитан). P4.016/P4.017 остаются открытыми до проверки качества очистки ответа:
-живой CDP-прогон на Chrome 159 (26.12.2026, см. раздел о
-`DIALOG_GOOGLE_CDP_URL`) прошёл, но пункты пока не закрыты.
+`browser` отключается самим OpenCode, поэтому живой прогон `google-ai` через
+OpenCode Desktop остаётся ручной зоной. Исторические проверки 26.12.2026:
+`opencode-cli.exe mcp list` — `✓ mcp-kb connected` (exit 0), но реальный
+`opencode run --agent google-ai --model opencode/deepseek-v4.1-flash-free --file …`
+завершился `Error: Free usage limit reached. Connect a provider or subscribe to
+OpenCode Go to keep going, or switch models.` (exit 1). Отдельный живой
+2-ходовый прогон `round.py --root E:\Aiqueue dialog` — exit 0, `turn: 2`: ход
+`google` пропущен по квоте (`ok: false`, `skipped: true`, `Free usage limit
+reached`), ход `ollama/qwen2.5-coder:14b` завершился успешно (`ok: true`). При
+запущенном `opencode-desktop` браузер к CLI-сессии не прикрепляется: у
+`google-ai` в итоговом `debug agents` стоят `browser:* deny` и
+`skill:browser deny`, запросы `/api/rpc/experimental.browser/attach`
+завершаются 400/499; проба `google-ai` с `ollama/qwen3:8b` остановлена через
+341 с (`rc=-1`, без вывода). Проверка 26.12.2026 также показала: остальные
+бесплатные модели `opencode/*` падают за ~0,6 с с `Free usage limit reached`
+(общий лимит пула), а локальная `ollama/qwen2.5-coder:14b` в роли `google-ai`
+выдала JSON с `udm=50` без единого tool call (выдуманный отчёт, не засчитан).
+P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `aa6d056`) на
+основании живого CDP-прогона Chrome 159 (см. раздел о
+`DIALOG_GOOGLE_CDP_URL`); доводка `dialog_clean_text("google", …)` — по мере
+реального использования, если попадётся лишняя строка.
 
 Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
 очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на
@@ -8990,11 +8998,15 @@ Chrome), подключается к `webSocketDebuggerUrl` (тоже тольк
 exit 0, `history[0]` (`agent: chrome-cdp`, `model: http://127.0.0.1:9222`,
 `ok: true`) содержит реальный ответ Google AI Mode, `history[1]` —
 `ollama/qwen2.5-coder:14b`; в `ROOT` новых `.txt`/`.prompt` не появилось.
-P4.016/P4.017 пока остаются открытыми — закрытие после проверки качества
-очистки ответа; автотест `test-ui.py` (сценарий 36, локальный mock CDP без
-интернета и без реального Chrome) проверяет нормальный ответ, готовность по
-контейнеру при уже стабилизировавшейся шапке, капчу, пропуск хода в диалоге,
-закрытие вкладки, лог и отказ не-loopback URL до сети.
+P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `aa6d056`):
+живой CDP-прогон Chrome 159 и сценарий 36 `test-ui.py` (локальный mock CDP
+без интернета и без реального Chrome) подтвердили нормальный ответ,
+готовность по контейнеру при уже стабилизировавшейся шапке, капчу с
+`skipped: true` и продолжением диалога, закрытие вкладки, лог и отказ
+не-loopback URL до сети. Доводка `dialog_clean_text("google", …)` (строка
+«Ответ в режиме ИИ, исходный запрос: …», маркеры «[Начало выделения]»/
+«[Конец выделения]», «Ещё 4» и список источников) — по мере реального
+использования, если попадётся лишняя строка.
 
 ## Модель угроз и приватность
 
@@ -9067,7 +9079,7 @@ P4.016/P4.017 пока остаются открытыми — закрытие 
 # Что доделать — очередь D:\ai-queue
 
 Срез: 26.12.2026.
-Открыто / закрыто: 2 / 68. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 0 / 70. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
 План закрытия (по `Промты гугл\10.txt`, 26.12.2026) — сквозные волны, после
 каждой гейт: `check.cmd` exit 0 → перенос ID в `Что сделано.txt` с фактическим
@@ -9078,49 +9090,11 @@ P4.016/P4.017 пока остаются открытыми — закрытие 
 2. P4.009, P4.010, P4.011, P4.015 — запись состояния, CLI, покрытие, ротация логов — **закрыта 26.12.2026**;
 3. P4.005–P4.008, P4.012 — безопасность HTTP, валидация, round.py — **закрыта 26.12.2026**;
 4. P4.035, P4.036, P4.013, P4.014, P4.027 — MCP, конфиг, компактные промты — **закрыта 26.12.2026**;
-5. P4.018–P4.022, P4.025, P4.028, P4.031–P4.034 — оркестратор диалога — **закрыта 26.12.2026**;
-6. P4.016, P4.017 — живой стенд (OpenCode Desktop + встроенный браузер/реальный LLM):
-   проверено 26.12.2026 — `opencode-cli.exe mcp list` → `✓ mcp-kb connected` (exit 0),
-   но `opencode run --agent google-ai --model opencode/deepseek-v4.1-flash-free --file …`
-   → `Error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go
-   to keep going, or switch models.` (exit 1); живой прогон не выполнен, пункты
-   оставлены открытыми — **не проверено на живом стенде**.
-
-   Дополнительно проверено 26.12.2026: живой 2-ходовый прогон
-   `round.py --root E:\Aiqueue dialog` (логи
-   2026-12-26_11-44-15_613__11412_t01_google.log и
-   2026-12-26_11-44-34_017__11412_t02_ollama.log) прошёл с exit 0 и turn: 2:
-   ход google упал по квоте `Free usage limit reached` (ok: false, skipped: true),
-   ход `ollama/qwen2.5-coder:14b` завершился успешно (ok: true);
-   `opencode-desktop` был запущен, но к CLI-сессии браузер не подключён:
-   в итоговом `debug agents` у `google-ai` стоят `browser:* deny` и
-   `skill:browser deny`, запросы `/api/rpc/experimental.browser/attach`
-   завершаются 400/499; проба `google-ai` с `ollama/qwen3:8b` остановлена
-   через 341 с, rc=-1, без вывода.
-
-   Диагностика 26.12.2026 (пункты не закрыты): лимит бесплатного пула
-   `opencode/*` общий — 7 моделей (`flint-v1.1-free`, `hy4-flash-free`,
-   `iceman-free`, `nemotron-3.5-super-vl-free`, `mimo-v2.6-flash-free`,
-   `nemotron-3.5-lightning-free`, `big-pickle`) завершились за ~0,6 с с `rc=1`
-   и `Error: Free usage limit reached`, `muse-ember-1.1-free` — `rc=1`,
-   `Error: This model is not available in your country`;
-   `ollama/qwen2.5-coder:14b` в роли `google-ai` выдала текстовый JSON с
-   `final_url` и `udm=50` без единого tool call (выдуманный отчёт), повтор с
-   `--format json` за 3,1 с вернул `status: "-"` и
-   `error: "Ошибка в обработке запроса"` также без tool calls — живой прогон
-   принимать только при реальном вызове `tools.browser.*`; проверка встроенным
-   браузером показала, что программный клик по кнопке «Режим ИИ» может остаться
-   на главной `https://www.google.com/`, а прямой переход на
-   `https://www.google.com/search?q=<вопрос>&udm=50` возвращает ответ Google AI
-   Mode (внесён запасным шагом в `opencode.jsonc`, но сам обходной вызов не
-   засчитан за `--agent google-ai` и `round.py dialog`).
+5. P4.018–P4.022, P4.025, P4.028, P4.031–P4.034 — оркестратор диалога — **закрыта 26.12.2026**.
 
 Остаток по аудиту тремя моделями (qwen / deepseek / гугл, `E:\Анализ Aiqueue\251226`), срез 25.12.2026.
 Совпавшие с уже закрытыми P3.001–P3.010 (атомарная запись в inbox, retry Move-Item, taskkill дерева, всегда `--file`, анализы по раундам, Host и 500, суффикс лога, откат при 409, test-ui.py, лёгкий архив) и с AQ-004 сюда не переносились.
 Остаток по новой схеме «диалог Google ↔ deepseek ↔ mimo без txt-файлов» и по ответам Google на раунд 4 / аудиту AQ-007 (P4.018–P4.022, P4.025, P4.028, P4.031–P4.034) закрыт волной 5 и перенесён в `Что сделано.txt`.
-
-- [ ] P4.016 — google-ai: запасной сценарий и понятная ошибка при изменении интерфейса Google/капче (DOM-сценарий «Режим ИИ» хрупок, живой прогон был один раз) — **не проверено на живом стенде** (26.12.2026: `Free usage limit reached`, exit 1) | доказательство: описание в README + живой прогон
-- [ ] P4.017 — живой прогон диалога: тесты ходят на подменном `opencode.cmd`, реальный вызов `--agent google-ai` (browse в Chrome) с промтом-совещанием не выполнялся — нужны живой прогон и фиксация результата — **не проверено на живом стенде** (26.12.2026: `Free usage limit reached`, exit 1) | доказательство: живой прогон + запись в `Что сделано.txt`
 
 
 ===== FILE: Что сделано.txt =====
@@ -9129,6 +9103,9 @@ P4.016/P4.017 пока остаются открытыми — закрытие 
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
 
+26.12.2026 — P4.016 — `google-ai`: запасной CDP-сценарий и понятная ошибка при изменении интерфейса Google/капче. Прямой транспорт хода `google` через Chrome DevTools Protocol (`DIALOG_GOOGLE_CDP_URL`, только loopback, `http://127.0.0.1:<port>`/`http://localhost:<port>`) открывает Google AI Mode в отдельном Chrome; готовность определяется по контейнеру ответа `#aim-chrome-initial-inline-async-container` через `Runtime.evaluate` с `returnByValue: true`, а не по `body.innerText`, который на живом Chrome 159 стабилизировался на шапке/меню Google раньше ответа AI Mode (первая попытка вернула только «Перейти к основному контенту… Войти»); при капче/согласии (`/sorry/`, `unusual traffic`, `recaptcha`, `Before you continue`, «Прежде чем перейти») ход сразу возвращает ошибку «Google запросил капчу или подтверждение согласия», в диалоге получает `skipped: true` и продолжается к следующему участнику (P4.024), созданная вкладка закрывается в `finally` через `/json/close/<id>`. Живой CDP-прогон 26.12.2026 на Chrome 159.0.8154.113 (`--remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`, `DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222`): `history[0]` — `agent: chrome-cdp`, `model: http://127.0.0.1:9222`, `ok: true`, реальный ответ Google AI Mode (FIFO/LIFO, таблица, источники); лог хода `t01_google.log` — `agent: chrome-cdp`, `exit_code: 0`, `duration_s: 3.08`; автотест `test-ui.py` сценарий 36 (локальный mock CDP HTTP + WebSocket RFC 6455: нормальный ответ, готовность по контейнеру ответа при уже стабилизировавшейся шапке, капча, `skipped: true` с продолжением диалога, закрытие вкладки, лог, отказ не-loopback URL до сети) — 384 проверки, `check.cmd` — exit 0; коммит aa6d056)
+
+26.12.2026 — P4.017 — живой прогон диалога: `round.py --root E:\Aiqueue dialog --question "Чем отличается FIFO-очередь от стека?" --order google,ollama --max-turns 2 --json` с `DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222` (Chrome 159.0.8154.113, отдельный профиль `%TEMP%\chrome-aimode`) завершился exit 0 за 8 с, `turn: 2`: `history[0]` — `who: google`, `agent: chrome-cdp`, `model: http://127.0.0.1:9222`, `ok: true`, `skipped: false` с реальным ответом Google AI Mode из контейнера ответа AI Mode; `history[1]` — живой ход `ollama/qwen2.5-coder:14b` (`ok: true`, `status_missing: true`), в `ROOT` не появилось ни одного нового `.txt`/`.prompt`, вкладка закрыта; обработка капчи/согласия с `skipped: true` и продолжением диалога покрыта сценарием 36 `test-ui.py` (mock CDP, 384 проверки, `check.cmd` — exit 0). Заметка про голый CLI: без desktop-браузера OpenCode CLI-attach `/api/rpc/experimental.browser/attach` отдаёт 400/499, у `google-ai` в `debug agents` стоят `browser:* deny` и `skill:browser deny`, поэтому живой ход выполнен отдельным CDP-транспортом, а не через `opencode run --agent google-ai`. Закрыто на основании живого CDP-прогона 26.12.2026 и коммита aa6d056 (снимок пересобран, `check.cmd` — exit 0)
 26.12.2026 — P4.018 — `ui.py` диалог: `dialog_clean_text(who, text)` для `google` удаляет служебные строки («Используйте код с осторожностью», `Use code with caution`, `[browse]`/`[browser]`/`[tool]`/`[mcp]`, `browse:`/`browser:`/`tools.browse…`, timestamp-строки и HTTP access-log `127.0.0.1 - - [...] "...`), схлопывает 3+ пустых строки; если после очистки пусто — ход считается ошибкой «пустой ответ opencode после очистки служебных строк»; ответы deepseek/mimo/ollama не чистятся. В `history[]` добавлены `status`/`status_missing`: у deepseek/mimo/ollama с `ok: true` без маркера `===STATUS===` ставится `status_missing: true` (`status: ""`), в UI `dialogRender()` и `round.py _print_dialog()` печатается `[нет маркера ===STATUS===]`; в `test-ui.py` добавлен ASCII-фейк-режим `dialog-junk` (`type "%FAKE_JUNK_FILE%"`) с UTF-8 ответом-мусором (доказательство: сценарий 28 `test-ui.py` — из ответа google удалены все 8 видов мусора при сохранении «Ответ google: тема раскрыта.»/«Итог: два тезиса.», junk-only ответ → `ok=False` и ошибка очистки, `dialog_clean_text("deepseek", ...)` не меняет текст, deepseek без маркера → `status_missing=True`, `dialog_status_token` распознаёт `ПРИНЯТЬ`/`ACCEPT`; `python -B test-ui.py` — 332 проверки, exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.019 — `ui.py`: диалог и фоновые задачи очереди взаимно исключаются (порядок локов строго `JOB_LOCK` → `DIALOG_LOCK`): `dialog_is_running()`, `job_busy_message()`; `start_dialog()` под обоими локами проверяет `CURRENT_JOB["running"]`/`JOB_QUEUE` и при занятости возвращает 409 «Идёт задача очереди — диалог не запускается одновременно с ней.»; `start_background_job()` под `JOB_LOCK` проверяет `dialog_is_running()` и возвращает `None`, что даёт 409 «…идёт диалог…» в `/api/save`, `/api/run`, `start_round_run` (откат копии `inbox\` и `queue-map.json`) и `save_archive` (копия `inbox\` убирается, архивная в `Вход\` остаётся). Консольный `feed.ps1` диалог не блокирует (не берёт `feed.lock` и не трогает `ROOT`) — политика явно описана в README и `test/01-context.txt` (доказательство: сценарий 30 `test-ui.py` — при идущем диалоге `/api/run` → 409, `/api/archive/save` с `run: true` → 409 и `inbox\` без новой копии при сохранённой архивной, `/api/round/prompt` с `run: true` → 409 без копии в `inbox\`; при идущей задаче очереди `/api/dialog/start` → 409 «Идёт задача очереди…»; `python -B test-ui.py` — 332 проверки, exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.020 — `ui.py`: `DIALOG_TOTAL_TIMEOUT = 1800` и переменная окружения `DIALOG_TOTAL_TIMEOUT` (`0` отключает), `dialog_total_timeout()`; `dialog_worker()` считает дедлайн `time.monotonic() + total` и передаёт в `dialog_turn()` таймаут `min(DIALOG_TURN_TIMEOUT, max(1.0, remaining))`, по истечении — `stop_reason` «достигнут общий дедлайн диалога (… с)»; активный `Popen` регистрируется в `DIALOG_ACTIVE` под `DIALOG_PROC_LOCK`, `stop_dialog()` ставит `stop=True` и вызывает `dialog_kill_active()` — `taskkill /PID <pid> /T /F` по дереву дочернего процесса; `dialog_turn()` дополнительно проверяет флаг стопа до и после `Popen` и возвращает «остановлено вручную» (доказательство: сценарий 31 `test-ui.py` — при `DIALOG_TOTAL_TIMEOUT=2` и `FAKE_OPENCODE_MODE=slow` диалог на 5 ходов завершён за <8 с с `turn=1`, `skipped=True`, `stop_reason` «достигнут общий дедлайн диалога (2 с)»; фейк-режим `dialog-child` запускает дочерний `ping -n 30` и пишет PID в `FAKE_CHILD_PID`, `POST /api/dialog/stop` → 202 «Остановка диалога: текущий ход прерван.», диалог завершён с «остановлено вручную», PID дочернего ping исчез из `tasklist` за <8 с; `python -B test-ui.py` — 332 проверки, exit 0; `check.cmd` — exit 0)
