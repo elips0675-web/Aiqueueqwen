@@ -7,10 +7,16 @@ OpenCode в режиме только чтения и раскладывает �
 
 ## Структура
 
-- `agent-prompt.txt` — системный промт разбора (UTF-8 без BOM).
+- `agent-prompt.txt` — системный промт разбора: компактный английский с
+  обязательным ответом на русском (`Always write the response content in
+  Russian.`), маркерами `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===` и
+  точными фразами «поиск по базе не вызывался», «не проверено», «теория»
+  (UTF-8 без BOM; P4.035).
 - `feed.ps1` — раздатчик очереди (UTF-8 с BOM, Windows PowerShell 5.1):
-  межпроцессная блокировка `feed.lock` (занято дольше `-LockWaitSeconds`,
-  по умолчанию 30 с → exit 75), запись `state.tsv` через `state.tsv.<PID>.tmp`
+  межпроцессная блокировка `feed.lock` — эксклюзивно открытый файл
+  (`FileMode.OpenOrCreate`, `FileShare.None`); занято дольше `-LockWaitSeconds`
+  (по умолчанию 30 с) → exit 75, а пустой `feed.lock` остаётся на диске после
+  завершения и сам по себе не значит, что прогон идёт; запись `state.tsv` через `state.tsv.<PID>.tmp`
   и атомарную замену `[System.IO.File]::Replace` (резервный `.bak` удаляется;
   при первом создании — `Move-Item`), с повтором до 10 попыток по 150 мс при
   sharing violation (читатель `ui.py` может держать файл открытым); строка
@@ -67,13 +73,39 @@ OpenCode в режиме только чтения и раскладывает �
   `round.py`: `step --help`/`chat --help` с `--from-clipboard`/`--timeout`,
   таймаут `_wait_job` на фейковом `ui`, `step --from-clipboard` и
   `chat --model … --from-clipboard` без LLM, общий `COMMON_PASTE_JS` в обоих
-  экранах без дублей функций. Временный каталог удаляется; всего 227 проверок.
+  экранах без дублей функций. Сценарий волны 4: `agent-prompt.txt` (английская
+  инструкция, строки-маркеры, русские фразы «поиск по базе не вызывался»/
+  «не проверено»/«теория»), `opencode.jsonc` (валидный JSON, первое правило
+  `deny *`, allowlist `queue-readonly` с пятью MCP-инструментами, у `google-ai`
+  только `browser`/`skill browser` и запрет `mcp-kb`/`mcp-kb_*`, описание
+  главной Google/«Режим ИИ»/`udm=50`, запреты `file://`/`chrome://`/
+  `localhost`/`127.0.0.1`), английские роли `DIALOG_ROLES` при русских
+  заголовках и метках `===STATUS===`. Временный каталог удаляется; всего 237
+  проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
-- `opencode.jsonc` — проектный конфиг OpenCode: агент `queue-readonly` (только
-  чтение для очереди), агент `google-ai` (браузерный MCP `browse` для «Режима
-  ИИ Google» без API-ключей) и read-only MCP-сервер базы знаний `mcp-kb`
-  (`E:/info-main/00-Общее/tools/mcp-kb-server.mjs`).
+- `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
+  знаний `mcp-kb` (`node E:/info-main/00-Общее/tools/mcp-kb-server.mjs`) и два
+  агента с политикой deny-by-default (первое правило `deny *`):
+  `queue-readonly` — allowlist `read`/`glob`/`grep` и MCP-инструментов
+  `mcp-kb_search_docs`, `mcp-kb_get_doc`, `mcp-kb_list_docs`,
+  `mcp-kb_related_docs`, `mcp-kb_check_project`; запрещены edit, shell,
+  webfetch, websearch, browser, skill, subagent, question,
+  `external_directory`, `execute` и чтение `*.env`/`*.env.*`.
+  `google-ai` — браузерный агент без API-ключей: разрешены только встроенный
+  `browser` и `skill browser`, запрещены `mcp-kb`/`mcp-kb_*`, файловые
+  инструменты, shell, webfetch/websearch, subagent, question,
+  `external_directory`, `execute`. Описание и `system`-промт: главная
+  `https://www.google.com/` → кнопка «Режим ИИ» → поле «Спросите Google» →
+  ответ (итоговый URL содержит `udm=50`), ответ по-русски; навигация только по
+  доменам `google.com` (`https://www.google.com/*`,
+  `https://*.google.com/*`), запрещены `file://`, `chrome://`, `localhost`,
+  `127.0.0.1`, чужие схемы/сайты/вкладки и смена профиля (выделенный профиль);
+  содержимое базы и файлов нельзя класть в URL и поисковые запросы. Прямой
+  `https://www.google.com/aimode/` в регионе отдаёт 404. У `browser`-
+  инструмента нет per-URL permissions, поэтому ограничения навигации заданы
+  `system`-промтом; `mcp-kb` от `google-ai` изолирован правами (P4.035,
+  P4.013).
 - `ui.py`, `start-ui.cmd` — локальный веб-интерфейс `http://127.0.0.1:8765/`:
   `/` — экран архива разборов (таблица из облегчённого `GET /api/archive?light=1`,
   тексты для модалок подгружаются через `GET /api/archive/detail`; фильтры,
@@ -120,7 +152,10 @@ OpenCode в режиме только чтения и раскладывает �
 - `verdicts\<BaseName>.verdict.txt`, `prompts\<BaseName>.google.txt` — результаты.
 - `logs\` — полный лог вызова (ротация по `-LogMaxFiles`, по умолчанию 200
   файлов, старые сверх лимита удаляются); `state.tsv` — статусы прогонов по SHA-256;
-  `feed.lock` — только пока идёт `feed.ps1` (в git и снимок не входит).
+  `feed.lock` — файл межпроцессной блокировки `feed.ps1` (`OpenOrCreate` +
+  `FileShare.None`): после завершения остаётся на диске пустым, занятость
+  определяется открытым дескриптором, а не наличием файла (в git и снимок не
+  входит; P4.014).
 - `Анализ\<ДДММГГ>\Проекты\<проект>\` — архив разборов: `Вход\` (исходные
   `.txt`), `Вердикт opencode\<N>\`, `Промты гугл\`, `Анализ ИИ чатов\Анализ <модель>\`;
   поддерживается плоская схема (во всех папках этапов одно базовое имя файла)
@@ -255,7 +290,9 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
   вызову LLM.
 
 По умолчанию запускается `opencode run --agent queue-readonly --model opencode/deepseek-v4.1-flash-free`
-без `--auto`; агент `queue-readonly` запрещает запись, shell и выход за пределы каталога.
+без `--auto`; `queue-readonly` работает по deny-by-default allowlist: разрешены
+`read`/`glob`/`grep` и MCP-инструменты `mcp-kb`, запрещены запись, shell,
+webfetch/websearch, browser, `external_directory`, `execute` и чтение `.env`.
 База знаний проверяется через read-only MCP-сервер `mcp-kb` (инструменты
 `search_docs`, `get_doc`, `list_docs`, `related_docs`, `check_project`); в
 `===GOOGLE_PROMPT===` агент передаёт только пути/заголовки документов и вопросы
@@ -264,12 +301,17 @@ output, project, dateKey, round, base, file, result, queued, last_output}`:
 
 Без ключей и без `ui.py`: агент `google-ai` (`opencode run --agent google-ai
 --model opencode/deepseek-v4.1-flash-free "..."`) работает с «Режимом ИИ
-Google» через глобальный браузерный MCP `browse` в реальном Chrome
-(`tools.browse.*`). Прямой адрес `https://www.google.com/aimode/` в регионе
-отдаёт 404, поэтому агент открывает `https://www.google.com/`, нажимает кнопку
-«Режим ИИ», вводит вопрос в поле «Спросите Google» и читает ответ (итоговый
-URL содержит `udm=50`). Запись, shell, webfetch и выход за каталог агенту
-запрещены; `queue-readonly` не изменён.
+Google» через встроенный браузер OpenCode Desktop (`browser` + `skill
+browser`); доступ к `mcp-kb` и файлам, запись, shell, webfetch/websearch и
+`external_directory` ему запрещены. Прямой адрес `https://www.google.com/aimode/`
+в регионе отдаёт 404, поэтому агент открывает `https://www.google.com/`,
+нажимает кнопку «Режим ИИ», вводит вопрос в поле «Спросите Google» и читает
+ответ (итоговый URL содержит `udm=50`). Навигация ограничена доменами
+`google.com` и выделенным профилем правилами `system`-промта (у `browser` нет
+per-URL permissions). В CLI без подключённого desktop-браузера каталог
+`browser` отключается самим OpenCode, поэтому живой прогон `google-ai`
+требует запущенного OpenCode Desktop/Chrome и остаётся ручной проверкой
+(P4.016/P4.017).
 
 Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
 очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на
@@ -287,8 +329,12 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 частичный вывод до `taskkill`). Каталог логов ротируется по
 `DIALOG_LOG_MAX_FILES` (по умолчанию 200 файлов, 0 отключает): после записи
 нового лога самые старые `*.log` сверх лимита удаляются. Роли заданы
-в `DIALOG_ROLES`: канал документации и фактов (`google`), исполнитель
-(`deepseek`), ревьюер без права правки файлов (`mimo`). Порядок по умолчанию
+в `DIALOG_ROLES` компактными английскими инструкциями (P4.036): канал
+документации и фактов (`google`), исполнитель (`deepseek`), ревьюер без права
+правки файлов (`mimo`); вводная `dialog_prompt()` требует
+`Always write the response content in Russian.`, а русские заголовки ходов
+(`Тема:`, `Краткая сводка ранних ходов:`, `--- Ход N: <label> ---`) и метки
+`===STATUS=== ПРИНЯТЬ`/`===STATUS=== ПРОДОЛЖИТЬ` сохранены. Порядок по умолчанию
 `google → deepseek → mimo → …` (передаётся в `order`/`--order`), модели:
 `google-ai` и `queue-readonly` на `opencode/deepseek-v4.1-flash-free`,
 `queue-readonly` на `opencode/mimo-v2.6-flash-free`. Ни `inbox\`, ни
@@ -307,6 +353,39 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 `python round.py --root <корень> dialog --question "…" [--max-turns N]
 [--order google,deepseek,mimo] [--timeout 1800] [--json]` — ждёт завершения и
 печатает транскрипт (пропуски — строкой `ПРОПУЩЕНО:`).
+
+## Модель угроз и приватность
+
+- **Loopback-сервер `ui.py` без аутентификации (P4.014).** Интерфейс слушает
+  только `127.0.0.1:8765`; входа по логину, токена и TLS нет. Защита от атак
+  из браузера — проверки `Host`, `Origin`, `Sec-Fetch-Site`, JSON-only
+  `Content-Type`, заголовки CSP/`nosniff` — не является аутентификацией:
+  любой локальный процесс или пользователь с доступом к loopback может
+  вызывать API (читать архив и `state.tsv`, писать в очередь, запускать
+  `feed.ps1` и диалог). Не публикуйте порт в LAN/интернет и не делайте
+  проброс портов; на многопользовательской машине нужен внешний прокси с
+  аутентификацией или отдельная учётная запись/изоляция.
+- **Ключи и `.env`.** В `opencode.jsonc` обоим агентам запрещено читать
+  `*.env` и `*.env.*`; `google-ai` вообще лишён файловых инструментов.
+  Ключи провайдеров хранятся в профиле OpenCode вне репозитория и в снимок
+  не входят.
+- **Неофициальные веб-прокси и несколько облаков (P4.027).** Неофициальные
+  веб-прокси (`qwen-web-proxy`, `web-to-api` и аналоги), превращающие
+  веб-чат в API, могут нарушать правила обслуживания, работать нестабильно и
+  получают весь отправляемый им текст; не пропускайте через них приватный код
+  и ключи. Отправка кода в несколько облачных моделей (совещание
+  Google AI Mode ↔ deepseek ↔ mimo) расширяет утечку: каждый провайдер
+  получает свой контекст, а хранение и обучение зависят от его правил.
+  Секреты в промты не передавайте; для чувствительных задач используйте
+  локальную модель (офлайн-резерв Ollama — в бэклоге, P4.028).
+- **Эксфильтрация через браузер.** `google-ai` изолирован от `mcp-kb` и
+  файлов, а его `system`-промт запрещает класть содержимое базы/файлов в URL
+  и поисковые запросы и открывать `file://`, `chrome://`, `localhost`,
+  `127.0.0.1` и чужие сайты. У инструмента `browser` нет per-URL разрешений,
+  поэтому ограничения навигации держатся на инструкции и отдельном профиле
+  браузера; prompt injection со страницы остаётся остаточным риском. Ответы
+  Google считаются внешними: `agent-prompt.txt` требует проверки и пометок
+  «не проверено»/«теория».
 
 ## Ведение документации
 

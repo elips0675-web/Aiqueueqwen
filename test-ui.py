@@ -592,11 +592,16 @@ def main():
         captured = dialog_log.read_text(encoding="utf-8", errors="replace")
         ok('вариант %PATH% и "кавычки" не ломаются' in captured,
            "в --file промте исказились %PATH% или кавычки")
-        ok("Ты — исполнитель (deepseek flash)." in captured
-           and "Ты — ревьюер без права правки файлов (MiMo)." in captured,
+        ok("You are the implementer (deepseek flash)." in captured
+           and "You are the reviewer without file-edit rights (MiMo)." in captured,
            "в промтах отсутствуют разделённые роли участников")
-        ok("Канал документации" in captured or "канал документации и фактов" in captured,
+        ok("documentation and facts channel (Google AI Mode)" in captured,
            "в промте google отсутствует роль канала документации")
+        ok("Always write the response content in Russian." in captured
+           and "Тема: " in captured
+           and "===STATUS=== ПРИНЯТЬ" in captured
+           and "===STATUS=== ПРОДОЛЖИТЬ" in captured,
+           "P4.036: нет требования русского ответа или русских заголовков/меток")
         # Временный .prompt не остаётся в %TEMP% и не попадает в корень очереди
         tmp_dir = Path(tempfile.gettempdir())
         after_prompt = {p for p in tmp_dir.glob("ai-queue-dialog-*.prompt")}
@@ -616,6 +621,13 @@ def main():
                 for i in range(1, 7)
             ]
             built = ui.dialog_prompt("mimo", "проверка сжатия", long_hist)
+            ok("Always write the response content in Russian." in built
+               and "You are the reviewer without file-edit rights (MiMo)." in built,
+               "P4.036: в промте mimo нет английской роли или требования русского ответа")
+            ok("Тема: проверка сжатия" in built
+               and "===STATUS=== ПРИНЯТЬ" in built
+               and "===STATUS=== ПРОДОЛЖИТЬ" in built,
+               "P4.036: в промте потеряны русская тема или метки статуса")
             ok("Краткая сводка ранних ходов:" in built, "нет сводки ранних ходов")
             ok("- Ход 1 (deepseek flash): Первая строка хода 1" in built,
                f"ход 1 не свёрнут: {built[:300]}")
@@ -634,7 +646,7 @@ def main():
                            "--- prompt ---", "--- output ---", "--- stderr ---"):
                 ok(marker in ltxt, f"в логе хода отсутствует {marker!r}")
             ok("лог-тест" in ltxt, "в логе нет промта хода")
-            ok("Ты — исполнитель (deepseek flash)." in ltxt,
+            ok("You are the implementer (deepseek flash)." in ltxt,
                "в логе промта нет роли участника")
 
             # Доделка к 6.txt: лог пишется и при таймауте (с частичным выводом)
@@ -975,6 +987,47 @@ def main():
             ok(r_clean.returncode == 0 and json.loads(r_clean.stdout) == "a\n\n\nb",
                f"P4.012 cleanPastedText из COMMON_PASTE_JS: "
                f"{r_clean.returncode} {r_clean.stdout!r} {r_clean.stderr[:200]}")
+
+        # 27. P4.035/P4.013: компактный agent-prompt.txt (маркеры/фразы) и
+        # deny-by-default allowlist в opencode.jsonc (mcp-kb изолирован от google-ai)
+        ap_raw = (HERE / "agent-prompt.txt").read_bytes()
+        ap_text = ap_raw.decode("utf-8")
+        ap_lines = ap_text.splitlines()
+        ok(not ap_raw.startswith(b"\xef\xbb\xbf")
+           and "Always write the response content in Russian." in ap_text
+           and all(m in ap_lines for m in ("===VERDICT===", "===GOOGLE_PROMPT===", "===END===")),
+           "P4.035 agent-prompt.txt: нет английской инструкции или строк-маркеров")
+        ok("«поиск по базе не вызывался»" in ap_text
+           and "«не проверено»" in ap_text
+           and "«теория»" in ap_text,
+           "P4.035 agent-prompt.txt: потеряны обязательные русские фразы")
+        cfg = json.loads((HERE / "opencode.jsonc").read_text(encoding="utf-8"))
+        agents = cfg.get("agents") or {}
+        q_rules = agents["queue-readonly"]["permissions"]
+        g_rules = agents["google-ai"]["permissions"]
+        ok(q_rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
+           and g_rules[0] == {"action": "*", "resource": "*", "effect": "deny"},
+           "P4.013: политика агентов не начинается с deny *")
+        q_allow = {r["action"] for r in q_rules if r["effect"] == "allow"}
+        ok({"read", "glob", "grep", "mcp-kb_search_docs", "mcp-kb_get_doc",
+            "mcp-kb_list_docs", "mcp-kb_related_docs", "mcp-kb_check_project"} <= q_allow
+           and "edit" not in q_allow and "shell" not in q_allow,
+           f"P4.035 queue-readonly allowlist: {sorted(q_allow)}")
+        g_allow = {r["action"] for r in g_rules if r["effect"] == "allow"}
+        g_deny = {(r["action"], r["resource"]) for r in g_rules if r["effect"] == "deny"}
+        ok(g_allow == {"browser", "skill"}
+           and ("mcp-kb_*", "*") in g_deny and ("mcp-kb", "*") in g_deny
+           and ("read", "*") in g_deny and ("shell", "*") in g_deny,
+           f"P4.013 google-ai allowlist: allow={sorted(g_allow)} deny={sorted(g_deny)}")
+        g_agent = agents["google-ai"]
+        g_text = g_agent.get("description", "") + "\n" + g_agent.get("system", "")
+        ok("https://www.google.com/" in g_text and "«Режим ИИ»" in g_text
+           and "udm=50" in g_text and "aimode" not in g_text,
+           "P4.014: описание google-ai не про главную Google/Режим ИИ/udm=50")
+        ok(all(x in g_text for x in ("file://", "chrome://", "localhost",
+                                     "127.0.0.1", "https://www.google.com/*",
+                                     "https://*.google.com/*")),
+           "P4.013: в google-ai не описаны запреты схем/localhost или домены google.com")
 
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]

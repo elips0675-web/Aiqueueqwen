@@ -1372,22 +1372,23 @@ DIALOG_TURN_TIMEOUT = 420
 DIALOG_MAX_QUESTION = 20000
 
 # Роли участников (P4.023): не одинаковый промт, а функции в совещании.
+# P4.036: инструкции — компактный английский, ответ — по-русски.
 DIALOG_ROLES = {
     "google": (
-        "Ты — канал документации и фактов (Режим ИИ Google). "
-        "Дай проверяемые факты, первоисточники и рабочие инструменты по теме. Одно сообщение."
+        "You are the documentation and facts channel (Google AI Mode). "
+        "Give verifiable facts, primary sources, and working tools on the topic. One message."
     ),
     "deepseek": (
-        "Ты — исполнитель (deepseek flash). Предложи конкретное техническое решение, "
-        "команды или структуру правки с опорой на факты выше. "
-        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если план готов и согласован, "
-        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+        "You are the implementer (deepseek flash). Propose a concrete technical solution, "
+        "commands, or an edit outline based on the facts above. "
+        "End with exactly one line of the form `===STATUS=== ПРИНЯТЬ` if the plan is ready and agreed, "
+        "otherwise `===STATUS=== ПРОДОЛЖИТЬ`."
     ),
     "mimo": (
-        "Ты — ревьюер без права правки файлов (MiMo). Проверь предложение исполнителя "
-        "на слабые места, риски, лишнюю сложность и пробелы; верни короткий список замечаний. "
-        "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если замечаний больше нет, "
-        "иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+        "You are the reviewer without file-edit rights (MiMo). Check the implementer's proposal "
+        "for weaknesses, risks, unnecessary complexity, and gaps; return a short list of remarks. "
+        "End with exactly one line of the form `===STATUS=== ПРИНЯТЬ` if no remarks remain, "
+        "otherwise `===STATUS=== ПРОДОЛЖИТЬ`."
     ),
 }
 # Единственная строка, которая уходит в командную строку вместо промта (P4.030).
@@ -1507,9 +1508,11 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
 
 
 def dialog_prompt(who: str, question: str, history) -> str:
+    # P4.036: вводная и роли — компактный английский, ответ и заголовки — русские.
     lines = [
-        "Ты участвуешь в совещании трёх ИИ по теме ниже. "
-        "Отвечай по теме, не повторяй уже сказанное.",
+        "Always write the response content in Russian.",
+        "You take part in a meeting of three AIs on the topic below. "
+        "Stay on topic and do not repeat what has already been said.",
         "",
         "Тема: " + str(question),
         "",
@@ -1547,9 +1550,9 @@ def dialog_prompt(who: str, question: str, history) -> str:
     else:
         label = DIALOG_LABELS.get(who, who)
         lines.append(
-            f"Ты — {label}. Прокомментируй последнее сказанное и предложи следующий шаг. "
-            "Закончи ровно одной строкой вида `===STATUS=== ПРИНЯТЬ`, если обсуждение "
-            "пришло к согласованному итогу, иначе `===STATUS=== ПРОДОЛЖИТЬ`."
+            f"You are {label}. Comment on what was said last and propose the next step. "
+            "End with exactly one line of the form `===STATUS=== ПРИНЯТЬ` if the discussion "
+            "has reached an agreed outcome, otherwise `===STATUS=== ПРОДОЛЖИТЬ`."
         )
     return "\n".join(lines)
 

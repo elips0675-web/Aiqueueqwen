@@ -59,7 +59,7 @@ EXCLUDED_POLICY = [
     {"path": "state.tsv", "reason": "runtime: статусы прогонов по SHA-256"},
     {"path": "state.tsv.*.tmp", "reason": "runtime: временный 파일 записи state.tsv"},
     {"path": "queue-map.json", "reason": "runtime: связь файл inbox → проект и раунд"},
-    {"path": "feed.lock", "reason": "runtime: блокировка запущенного feed.ps1"},
+    {"path": "feed.lock", "reason": "runtime: файл блокировки feed.ps1 (пустой остаётся после запуска; занятость — открытый дескриптор)"},
     {"path": "__pycache__/**", "reason": "кэш Python"},
     {"path": "tools/**", "reason": "инструмент сборки снимка, не содержание очереди"},
     {"path": "Анализ/**", "reason": "архив разборов проектов: не входит в снимок очереди"},
@@ -211,8 +211,8 @@ def build_structure() -> str:
     lock = ROOT / "feed.lock"
     lines.append(
         "- `feed.lock` — " + (
-            "отсутствует (очередь не запущена)" if not lock.exists()
-            else f"присутствует ({lock.stat().st_size} байт; feed.ps1 запущен или не закрыт)"
+            "отсутствует (файл создаст запуск feed.ps1)" if not lock.exists()
+            else f"присутствует ({lock.stat().st_size} байт; пустой файл остаётся после запуска feed.ps1 и не означает, что прогон ещё идёт)"
         )
     )
 

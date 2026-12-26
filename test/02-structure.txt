@@ -7,22 +7,22 @@
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 30909 | 336 | нет | `ed90f74c8f2ed97cf40f75e912b6da7f3693283ef322f1a7ffb871a2cffdfa0d` |
-| `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
+| `README.md` | 38661 | 415 | нет | `4593168920a0256c0f7d3724a90017496f92f23b8a3c52989a09668d46e8a914` |
+| `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 25639 | 602 | да | `56169b0a02edb9da4f87247fee48c4e752ac595993659827895c75a165da0c73` |
 | `test-feed.ps1` | 38773 | 547 | да | `1bca41b81e5ac46f76f96e6313d3f0fef5e20627405cdab9dab017dd1d888b41` |
-| `test-ui.py` | 63574 | 1016 | нет | `589d1d70634d967fd24d3b7ab368e2e0714da660840fecf75592b82888ac67d3` |
-| `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
+| `test-ui.py` | 67417 | 1069 | нет | `4a8f30219978cfce103c9eb03e6dad3befac774f08d2cadbae9fb1e5aba860ea` |
+| `opencode.jsonc` | 4287 | 64 | нет | `0307df35d0219c49c973afdb17fa2ad8eef5afd6a3e580485a4dee009222184f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 112911 | 2678 | нет | `05a1db2f069dd0770e58b3ef6ecdd4b1d7319806286ea0596a8b00506b511485` |
+| `ui.py` | 112659 | 2681 | нет | `7b5774f34ab2968292d6ca2d1d5408996a585946eafc33ebd656dc7034427919` |
 | `round.py` | 15441 | 371 | нет | `86c5e9125b87d531a40cdff7a809757a219bdb1a03599bbb9c42e94fd68efe29` |
-| `Что доделать.txt` | 12913 | 48 | нет | `df904625d2b487b906594d0fb3e1b3d9579bc6d07badebd21d78f0676d3b6856` |
-| `Что сделано.txt` | 55844 | 62 | нет | `fbd6a5e80abd4b0e76afbb744f7bc0e87d21d9c36c5d4c8c315be2e0c7fb4e81` |
+| `Что доделать.txt` | 9306 | 44 | нет | `c59e1c55be268d3040f07420aadb355f60dd8d94b8d7536687b2a8389afcef32` |
+| `Что сделано.txt` | 62403 | 68 | нет | `bc4f0a780627f23ff06f5c6f880412d2f0857f3fb21d2bbc7abf915c12250d1a` |
 
 ## Служебные файлы
 
-- `tools/build-test-snapshot.py` — 22416 байт, 559 строк, BOM: нет (генератор снимка, в тела файлов не входит)
+- `tools/build-test-snapshot.py` — 22618 байт, 559 строк, BOM: нет (генератор снимка, в тела файлов не входит)
 - `test/01-context.txt` — ручная проза контекста (в структуру не входит)
 - `test/snapshot-manifest.json` — машинное описание снимка
 
@@ -36,7 +36,7 @@
 - `logs/` — отсутствует
 - `quarantine/` — отсутствует
 - `state.tsv` — отсутствует
-- `feed.lock` — отсутствует (очередь не запущена)
+- `feed.lock` — отсутствует (файл создаст запуск feed.ps1)
 
 ## Архив разборов (Анализ/, в снимок не входит)
 
