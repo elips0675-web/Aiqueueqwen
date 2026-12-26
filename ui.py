@@ -144,6 +144,18 @@ async function pasteFromClipboard(){
 }
 """
 
+# P4.021/P4.028: порядок и модели участников диалога по умолчанию. Объявлены до
+# HTML_ARCHIVE, чтобы placeholder-поля формы брали актуальные значения из Python:
+# пустое поле отправляет серверный дефолт и не перебивает его при смене констант.
+# Локальный запасной ollama в DIALOG_ORDER не входит (только явный order).
+DIALOG_ORDER = ("google", "deepseek", "mimo")
+DIALOG_MODELS = {
+    "google": "opencode/deepseek-v4.1-flash-free",
+    "deepseek": "opencode/deepseek-v4.1-flash-free",
+    "mimo": "opencode/mimo-v2.6-flash-free",
+    "ollama": "ollama/qwen2.5-coder:14b",
+}
+
 HTML_ARCHIVE = """<!doctype html>
 <html lang="ru">
 <head>
@@ -284,7 +296,7 @@ HTML_ARCHIVE = """<!doctype html>
         <input id="dlg-turns" type="number" min="1" max="100" value="9" style="width:90px">
       </label>
       <label>Порядок (через запятую)
-        <input id="dlg-order" value="google,deepseek,mimo" style="width:250px">
+        <input id="dlg-order" value="" placeholder="__DLG_ORDER_DEFAULT__" style="width:250px">
       </label>
       <label style="flex-direction:row;align-items:center;gap:6px">
         <input id="dlg-context" type="checkbox" style="width:auto"> Контекст проекта (файлы и git status)
@@ -292,16 +304,16 @@ HTML_ARCHIVE = """<!doctype html>
     </div>
     <div class="row">
       <label>Модель google
-        <input id="dlg-model-google" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+        <input id="dlg-model-google" value="" placeholder="__DLG_MODEL_GOOGLE__" style="width:235px">
       </label>
       <label>Модель deepseek
-        <input id="dlg-model-deepseek" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+        <input id="dlg-model-deepseek" value="" placeholder="__DLG_MODEL_DEEPSEEK__" style="width:235px">
       </label>
       <label>Модель mimo
-        <input id="dlg-model-mimo" value="opencode/mimo-v2.6-flash-free" style="width:235px">
+        <input id="dlg-model-mimo" value="" placeholder="__DLG_MODEL_MIMO__" style="width:235px">
       </label>
       <label>Модель ollama
-        <input id="dlg-model-ollama" value="ollama/qwen2.5-coder:14b" style="width:235px">
+        <input id="dlg-model-ollama" value="" placeholder="__DLG_MODEL_OLLAMA__" style="width:235px">
       </label>
     </div>
     <div class="row">
@@ -504,8 +516,10 @@ async function dialogStart(){
   }
   const q = document.getElementById('dlg-question').value;
   const mt = document.getElementById('dlg-turns').value;
-  // P4.021: порядок и модели участников задаются в UI и уходят в API.
-  const order = document.getElementById('dlg-order').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  // P4.021: порядок и модели участников задаются в UI и уходят в API. Пустые
+  // поля не отправляются — сервер применит актуальные DIALOG_ORDER/DIALOG_MODELS.
+  const orderRaw = document.getElementById('dlg-order').value.trim();
+  const order = orderRaw ? orderRaw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : [];
   const models = {};
   ['google', 'deepseek', 'mimo', 'ollama'].forEach(w => {
     const inp = document.getElementById('dlg-model-' + w);
@@ -514,12 +528,14 @@ async function dialogStart(){
   });
   const ctxEl = document.getElementById('dlg-context');
   const includeContext = !!(ctxEl && ctxEl.checked);
+  const payload = {question: q, maxTurns: mt ? Number(mt) : null,
+                   models: models, includeContext: includeContext};
+  if (order.length) payload.order = order;
   try {
     const r = await fetch('/api/dialog/start', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({question: q, maxTurns: mt ? Number(mt) : null,
-                            order: order, models: models, includeContext: includeContext})
+      body: JSON.stringify(payload)
     });
     const s = await r.json();
     setMsg(s.message || ('HTTP ' + r.status));
@@ -859,7 +875,12 @@ loadArchive();
 </script>
 </body>
 </html>
-""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setMsg"))
+""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setMsg")
+).replace("__DLG_ORDER_DEFAULT__", ",".join(DIALOG_ORDER)
+).replace("__DLG_MODEL_GOOGLE__", DIALOG_MODELS["google"]
+).replace("__DLG_MODEL_DEEPSEEK__", DIALOG_MODELS["deepseek"]
+).replace("__DLG_MODEL_MIMO__", DIALOG_MODELS["mimo"]
+).replace("__DLG_MODEL_OLLAMA__", DIALOG_MODELS["ollama"])
 
 HTML_QUEUE = """<!doctype html>
 <html lang="ru">
@@ -1329,29 +1350,36 @@ def _job_dispatcher(entry):
 
 
 def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "", job_meta=None):
+    """P3.013/P4.019: поставить задачу в FIFO-очередь или запустить сразу.
+
+    Возвращает пару (job_id, reason): при успехе (job_id, ""), при отказе
+    (None, причина) — причина фиксируется под JOB_LOCK, чтобы вызывающий код
+    не угадывал её повторной проверкой после отпускания лока.
+    """
     mode = "sync" if sync_only else "run"
     meta = job_meta if isinstance(job_meta, dict) else {}
     entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
     with JOB_LOCK:
         # P4.019: во время диалога новые задачи очереди не запускаются.
         if dialog_is_running():
-            return None
+            return None, ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
+                          "не запускается одновременно с ним")
         if CURRENT_JOB["running"]:
-            # Переполнение очереди → None → 409; откат копии inbox\ в
-            # save_archive/start_round_run срабатывает как раньше.
+            # Переполнение очереди → (None, причина) → 409; откат копии inbox\
+            # в save_archive/start_round_run срабатывает как раньше.
             if len(JOB_QUEUE) >= MAX_JOB_QUEUE:
-                return None
+                return None, f"очередь задач переполнена (лимит {MAX_JOB_QUEUE})"
             # Очередной id: id текущей задачи + её позиция в очереди + 1.
             entry["id"] = CURRENT_JOB["id"] + len(JOB_QUEUE) + 1
             JOB_QUEUE.append(entry)
             CURRENT_JOB["queued"] = len(JOB_QUEUE)
-            return entry["id"]
+            return entry["id"], ""
         entry["id"] = CURRENT_JOB["id"] + 1
         _begin_job_locked(entry)
         job_id = entry["id"]
 
     threading.Thread(target=_job_dispatcher, args=(entry,), daemon=True).start()
-    return job_id
+    return job_id, ""
 
 
 def save_round_prompt(project, date_key, round_no, base, text, run=False):
@@ -1432,11 +1460,10 @@ def start_round_run(project, date_key, round_no, base):
         write_queue_map(qmap)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
     meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b}
-    job_id = start_background_job(
+    job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
     if job_id is None:
-        busy = job_busy_message()
         with SAVE_LOCK:
             try:
                 (INBOX / fname).unlink()
@@ -1486,19 +1513,13 @@ DIALOG_LOCK = threading.Lock()
 DIALOG_PROC_LOCK = threading.Lock()
 # P4.020: активный дочерний процесс хода — stop_dialog() завершает его дерево.
 DIALOG_ACTIVE = {"proc": None, "who": "", "turn": 0}
-DIALOG_ORDER = ("google", "deepseek", "mimo")
 DIALOG_AGENTS = {
     "google": "google-ai",
     "deepseek": "queue-readonly",
     "mimo": "queue-readonly",
     "ollama": "queue-readonly",
 }
-DIALOG_MODELS = {
-    "google": "opencode/deepseek-v4.1-flash-free",
-    "deepseek": "opencode/deepseek-v4.1-flash-free",
-    "mimo": "opencode/mimo-v2.6-flash-free",
-    "ollama": "ollama/qwen2.5-coder:14b",
-}
+# DIALOG_ORDER/DIALOG_MODELS объявлены выше HTML_ARCHIVE (placeholder-поля UI).
 # P4.028: локальный запасной участник ollama не входит в DIALOG_ORDER и
 # подключается только при явном указании в order (UI/API/CLI).
 DIALOG_LABELS = {
@@ -1672,14 +1693,6 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
 def dialog_is_running() -> bool:
     with DIALOG_LOCK:
         return bool(DIALOG["running"])
-
-
-def job_busy_message() -> str:
-    """P4.019: причина, по которой задача очереди не запускается сейчас."""
-    if dialog_is_running():
-        return ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
-                "не запускается одновременно с ним")
-    return "feed.ps1 уже запущен"
 
 
 def dialog_total_timeout() -> float:
@@ -2676,11 +2689,10 @@ def save_archive(project: str, slug: str, text: str, run: bool):
         atomic_write(INBOX / fname, content + "\n")
     prefix = f"Создан Анализ\\{date_key}\\Проекты\\{project}\\Вход\\{fname}\n"
     if run:
-        job_id = start_background_job(sync_only=False, prefix=prefix)
+        job_id, busy = start_background_job(sync_only=False, prefix=prefix)
         if job_id is None:
             # Симметрично start_round_run: копия в inbox не должна лежать
             # необработанной; архивная копия в Вход\ остаётся.
-            busy = job_busy_message()
             with SAVE_LOCK:
                 try:
                     (INBOX / fname).unlink()
@@ -2995,9 +3007,9 @@ class Handler(BaseHTTPRequestHandler):
                     atomic_write(INBOX / fname, text.strip() + "\n")
                 prefix = f"Создан inbox\\{fname}\n"
                 if payload.get("run"):
-                    job_id = start_background_job(sync_only=False, prefix=prefix)
+                    job_id, busy = start_background_job(sync_only=False, prefix=prefix)
                     if job_id is None:
-                        self._send_json(409, {"message": (prefix + f"Не запущено: {job_busy_message()}.").strip()})
+                        self._send_json(409, {"message": (prefix + f"Не запущено: {busy}.").strip()})
                         return
                     self._send_json(202, {
                         "job_id": job_id,
@@ -3104,9 +3116,9 @@ class Handler(BaseHTTPRequestHandler):
             code, result = stop_dialog()
             self._send_json(code, result)
         elif path == "/api/run":
-            job_id = start_background_job(sync_only=False)
+            job_id, busy = start_background_job(sync_only=False)
             if job_id is None:
-                self._send_json(409, {"message": f"Не запущено: {job_busy_message()}."})
+                self._send_json(409, {"message": f"Не запущено: {busy}."})
                 return
             self._send_json(202, {"job_id": job_id, "message": f"Запущена задача #{job_id}."})
         else:

@@ -60,10 +60,19 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 332 проверок (сценарии 28–34, включая Node-харнессы UI); волна 6
+расширен до 341 проверки (сценарии 28–34, включая Node-харнессы UI, плюс
+проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
+placeholder-поля моделей); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
 limit reached` (exit 1), поэтому P4.016/P4.017 оставлены открытыми с пометкой
-«не проверено на живом стенде».
+«не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
+счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
+причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
+`job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
+имеют пустой `value` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`,
+`dialogStart()` шлёт `order` только для непустого поля; `Remove-FenceLines`
+в `feed.ps1` снимает обёртку только при одном внешнем блоке на весь ответ;
+описание `start-ui.cmd` в этом файле обновлено по факту (`%~dp0`).
 Главное новое — диалог «Режим ИИ
 Google ↔ deepseek ↔ mimo»:
 оркестратор в `ui.py` (`DIALOG` под `DIALOG_LOCK`) гонит участников по кругу,
@@ -129,7 +138,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
 | `ui.py` | Локальный веб-интерфейс: архив разборов (`/`), очередь (`/queue`), вложенные раунды, API раундов и карантинного экспорта, кнопки вставки/очистки поля, Python 3, stdlib |
-| `start-ui.cmd` | Запуск `ui.py` из `D:\ai-queue` |
+| `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
 | `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.016, P4.017 — не проверено на живом стенде; 2 / 68) |
@@ -480,7 +489,12 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   транскрипт на клиенте (`Blob` + `URL.createObjectURL` + `<a download>` +
   `URL.revokeObjectURL`), не обращаясь к серверу и не создавая файлов в ROOT
   (P4.022); `dialogStart()` при непустой истории сначала спрашивает
-  `confirm()` (P4.033). CLI —
+  `confirm()` (P4.033). Поля формы `dlg-order` и `dlg-model-*` имеют пустой
+  `value` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS` (подставляются
+  при сборке `HTML_ARCHIVE`); `dialogStart()` отправляет `order` только для
+  непустого поля и включает в `models` только непустые поля, поэтому пустые
+  поля применяют актуальный серверный дефолт и не перебивают его при смене
+  констант (P4.021). CLI —
   `round.py dialog --question … [--max-turns N] [--order …] [--models
   кто=модель,…] [--include-context] [--timeout] [--json]`.
 - `do_GET`/`do_POST`: переданный `Host` должен быть `127.0.0.1:8765` или
@@ -508,9 +522,11 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   проверка, что это объект, обёрнуты в `try/except (ValueError,
   UnicodeDecodeError)` → HTTP 400 с JSON-ошибкой.
 - Фоновые задачи: `start_background_job(sync_only, prefix)` под `JOB_LOCK`
-  ставит задачу в FIFO-очередь `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`),
-  если `CURRENT_JOB["running"]`; при переполнении возвращает `None` → 409.
-  Свободная задача сразу стартует: увеличивается `id`, ставится
+  возвращает пару `(job_id, reason)`: ставит задачу в FIFO-очередь
+  `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`), если `CURRENT_JOB["running"]`;
+  при переполнении — `(None, "очередь задач переполнена (лимит 32)")` → 409,
+  во время диалога — `(None, "идёт диалог …")` → 409 (причина фиксируется под
+  `JOB_LOCK` и не пересчитывается после его отпускания). Свободная задача сразу стартует: увеличивается `id`, ставится
   `running=true`, `mode` (`sync`/`run`), `started_at`,
   `output = prefix + "Выполняется..."`, `queued = len(JOB_QUEUE)` и стартует
   daemon-поток-диспетчер. Диспетчер выполняет `run_feed(sync_only=...)`,
@@ -546,8 +562,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   что кнопка «Обновить») и печатает сводку `{synced, root, projects, rows}`
   (P3.012). Своей логики путей и
   раскладки файлов нет; `--root` задаёт `AI_QUEUE_ROOT` до импорта `ui`.
-- Запуск `start-ui.cmd`: `@echo off`, `cd /d D:\ai-queue`,
-  `python D:\ai-queue\ui.py`.
+- Запуск `start-ui.cmd`: `@echo off`, `setlocal`, `cd /d "%~dp0"`; корень
+  очереди — уже заданная `AI_QUEUE_ROOT`, иначе `D:\ai-queue` (если есть),
+  иначе каталог скрипта `%~dp0` (печатается `AI_QUEUE_ROOT=...`), затем
+  `python "%~dp0ui.py"`. Проект не обязан лежать в `D:\ai-queue` (AQ-005).
 
 ## 6. `opencode.jsonc`
 
@@ -745,7 +763,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **332 проверки**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **341 проверка**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -839,7 +857,16 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 соседний `normal.txt` обработан), 9а–9ж (`НЕТ_МАРКЕРОВ`; `ошибка(2)` без
 `agent-prompt.txt`; `ошибка(127)` без CLI и при функции `opencode`;
 коллизия имён `_2`; UTF-8 BOM; `-OnlyFile` несуществующего имени) и 10
-(ротация `logs\` по `-LogMaxFiles 2`); `node --check` JS — exit 0;
+(ротация `logs\` по `-LogMaxFiles 2`), 10б (`Remove-FenceLines` по AST
+`feed.ps1`: ответ из двух отдельных блоков ```text ... ``` + ```json ... ```
+не теряет заборы, одиночная внешняя обёртка снимается); сценарии 6 и 32
+`test-ui.py` дополнены по аудиту 26.12.2026: при `MAX_JOB_QUEUE = 1` и
+`/api/archive/save`, и `/api/run` получают 409 «очередь задач переполнена
+(лимит 1)» без «feed.ps1 уже запущен»; поля `dlg-order`/`dlg-model-*` имеют
+`value=""` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`, в HTML нет
+захардкоженных `value="opencode/…"`/`value="ollama/…"` и неподставленных
+`__DLG_*__`, `dialogStart()` собирает `payload` и добавляет `order` только
+при непустом поле; `node --check` JS — exit 0;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
 Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
 проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
@@ -981,15 +1008,15 @@ P4.016/P4.017 оставлены открытыми с пометкой «не �
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 48187 | 505 | нет | `0aa930e7e921b3c2dd02a3d4ff1ffd2b52d46611d94215022325e70280afa158` |
+| `README.md` | 49066 | 513 | нет | `247119e1243c7d4d74188ba0bb6908068d7dfd89fad6d1fbc284136bb629241e` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
-| `feed.ps1` | 25639 | 602 | да | `56169b0a02edb9da4f87247fee48c4e752ac595993659827895c75a165da0c73` |
-| `test-feed.ps1` | 38773 | 547 | да | `1bca41b81e5ac46f76f96e6313d3f0fef5e20627405cdab9dab017dd1d888b41` |
-| `test-ui.py` | 98554 | 1533 | нет | `99b8814dd7dac1ea5aa07d0aa4a61519cc96a2404e042ff37addc6be16e442cd` |
+| `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
+| `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
+| `test-ui.py` | 100306 | 1553 | нет | `77fc920823bdc2a72c24fb560c2dd82e217cd19450077d9cf8d848d2863d9a7a` |
 | `opencode.jsonc` | 4287 | 64 | нет | `0307df35d0219c49c973afdb17fa2ad8eef5afd6a3e580485a4dee009222184f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 133996 | 3118 | нет | `17957ff0586562f8ac8ca46e4805862f68269af9ac999ca7b82f04681086c118` |
+| `ui.py` | 135440 | 3130 | нет | `8ba99e7f98c13fd8061a399e6ffc967b29e96a4d0a1fd34bf7740316fb3fafbe` |
 | `round.py` | 16817 | 400 | нет | `34ac2511e917f94e6e53411de4f17fb2c7988f47c85ed8974353a0aeff5b4c6a` |
 | `Что доделать.txt` | 3967 | 28 | нет | `4c4477879df971dfb1d85c37129f1e69a26faf9597509a9bc4a73e61b3d5d2f4` |
 | `Что сделано.txt` | 78999 | 79 | нет | `22989dde34b7aab37f14b6aacba622ba9993dc603db71b2ec109db4c6349ef4a` |
@@ -1308,6 +1335,22 @@ function Remove-FenceLines {
     $openFence = $lines[$first] -match '^\s*```[A-Za-z0-9_+.-]*\s*$'
     $closeFence = $lines[$last] -match '^\s*```\s*$'
     if (-not ($openFence -and $closeFence)) { return ($Text.Trim()) }
+    # P4.004: снимаем обёртку, только если она одна на весь ответ: если
+    # открывающий забор закрывается раньше последней строки (например, ответ
+    # начинается блоком ```text и заканчивается другим блоком ```json), первая
+    # и последняя строки принадлежат разным блокам — не срезаем их.
+    $depth = 1
+    $singleWrap = $true
+    for ($i = $first + 1; $i -lt $last; $i++) {
+        $ln = $lines[$i]
+        if ($ln -match '^\s*```\s*$') {
+            $depth--
+            if ($depth -le 0) { $singleWrap = $false; break }
+        } elseif ($ln -match '^\s*```[A-Za-z0-9_+.-]*\s*$') {
+            $depth++
+        }
+    }
+    if (-not $singleWrap -or $depth -ne 1) { return ($Text.Trim()) }
     $kept = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($i -eq $first -or $i -eq $last) { continue }
@@ -2181,6 +2224,21 @@ try {
     $rotRow = $state | Where-Object { $_.file -eq 'rot.txt' } | Select-Object -First 1
     Assert-True ($null -ne $rotRow -and $rotRow.status -eq 'скормил' -and $rotRow.log -eq ('logs\' + $rotLog.Name)) ("ротация logs: строка rot.txt не ссылается на оставшийся лог: " + $(if ($rotRow) { $rotRow.log } else { 'нет строки' }))
 
+    # 10б. P4.004: внешняя обёртка снимается, только если она одна на весь
+    # ответ; ответ из двух отдельных блоков кода (```text ... ``` и
+    # ```json ... ```) не должен терять заборы, а одиночная обёртка — сниматься.
+    $astAll = [System.Management.Automation.Language.Parser]::ParseFile($feedPath, [ref]$tokens, [ref]$parseErrors)
+    $fnAst = $astAll.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-FenceLines' }, $true) | Select-Object -First 1
+    Assert-True ($null -ne $fnAst) "Remove-FenceLines не найдена в feed.ps1."
+    Invoke-Expression $fnAst.Extent.Text
+    $twoBlocks = @('```text', 'первый блок', '```', 'середина', '```json', '{"ok": true}', '```') -join "`n"
+    $resTwo = Remove-FenceLines $twoBlocks
+    Assert-True ($resTwo -match '(?m)^```text\r?$' -and $resTwo -match '(?m)^```json\r?$' -and $resTwo -match '(?m)^```\r?$') ("Remove-FenceLines срезала заборы у двух отдельных блоков: " + $resTwo)
+    Assert-True ($resTwo.Trim() -eq $twoBlocks.Trim()) "Remove-FenceLines изменила текст из двух отдельных блоков."
+    $oneWrap = @('```text', '===VERDICT===', 'ACCEPT', '```') -join "`n"
+    $resOne = Remove-FenceLines $oneWrap
+    Assert-True ($resOne -notmatch '```' -and $resOne -match '===VERDICT===' -and $resOne -match 'ACCEPT') ("Remove-FenceLines не сняла одиночную внешнюю обёртку: " + $resOne)
+
     # 11. Временные файлы state.tsv.<PID>.tmp и .bak не остаются
     $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -File | Where-Object { $_.Name -match '^state\.tsv\.\d+\.(tmp|bak)$' })
     Assert-True ($tmpStateFiles.Count -eq 0) ("остались временные файлы state: " + ($tmpStateFiles.Name -join ', '))
@@ -2364,6 +2422,18 @@ async function pasteFromClipboard(){
 }
 """
 
+# P4.021/P4.028: порядок и модели участников диалога по умолчанию. Объявлены до
+# HTML_ARCHIVE, чтобы placeholder-поля формы брали актуальные значения из Python:
+# пустое поле отправляет серверный дефолт и не перебивает его при смене констант.
+# Локальный запасной ollama в DIALOG_ORDER не входит (только явный order).
+DIALOG_ORDER = ("google", "deepseek", "mimo")
+DIALOG_MODELS = {
+    "google": "opencode/deepseek-v4.1-flash-free",
+    "deepseek": "opencode/deepseek-v4.1-flash-free",
+    "mimo": "opencode/mimo-v2.6-flash-free",
+    "ollama": "ollama/qwen2.5-coder:14b",
+}
+
 HTML_ARCHIVE = """<!doctype html>
 <html lang="ru">
 <head>
@@ -2504,7 +2574,7 @@ HTML_ARCHIVE = """<!doctype html>
         <input id="dlg-turns" type="number" min="1" max="100" value="9" style="width:90px">
       </label>
       <label>Порядок (через запятую)
-        <input id="dlg-order" value="google,deepseek,mimo" style="width:250px">
+        <input id="dlg-order" value="" placeholder="__DLG_ORDER_DEFAULT__" style="width:250px">
       </label>
       <label style="flex-direction:row;align-items:center;gap:6px">
         <input id="dlg-context" type="checkbox" style="width:auto"> Контекст проекта (файлы и git status)
@@ -2512,16 +2582,16 @@ HTML_ARCHIVE = """<!doctype html>
     </div>
     <div class="row">
       <label>Модель google
-        <input id="dlg-model-google" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+        <input id="dlg-model-google" value="" placeholder="__DLG_MODEL_GOOGLE__" style="width:235px">
       </label>
       <label>Модель deepseek
-        <input id="dlg-model-deepseek" value="opencode/deepseek-v4.1-flash-free" style="width:235px">
+        <input id="dlg-model-deepseek" value="" placeholder="__DLG_MODEL_DEEPSEEK__" style="width:235px">
       </label>
       <label>Модель mimo
-        <input id="dlg-model-mimo" value="opencode/mimo-v2.6-flash-free" style="width:235px">
+        <input id="dlg-model-mimo" value="" placeholder="__DLG_MODEL_MIMO__" style="width:235px">
       </label>
       <label>Модель ollama
-        <input id="dlg-model-ollama" value="ollama/qwen2.5-coder:14b" style="width:235px">
+        <input id="dlg-model-ollama" value="" placeholder="__DLG_MODEL_OLLAMA__" style="width:235px">
       </label>
     </div>
     <div class="row">
@@ -2724,8 +2794,10 @@ async function dialogStart(){
   }
   const q = document.getElementById('dlg-question').value;
   const mt = document.getElementById('dlg-turns').value;
-  // P4.021: порядок и модели участников задаются в UI и уходят в API.
-  const order = document.getElementById('dlg-order').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  // P4.021: порядок и модели участников задаются в UI и уходят в API. Пустые
+  // поля не отправляются — сервер применит актуальные DIALOG_ORDER/DIALOG_MODELS.
+  const orderRaw = document.getElementById('dlg-order').value.trim();
+  const order = orderRaw ? orderRaw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : [];
   const models = {};
   ['google', 'deepseek', 'mimo', 'ollama'].forEach(w => {
     const inp = document.getElementById('dlg-model-' + w);
@@ -2734,12 +2806,14 @@ async function dialogStart(){
   });
   const ctxEl = document.getElementById('dlg-context');
   const includeContext = !!(ctxEl && ctxEl.checked);
+  const payload = {question: q, maxTurns: mt ? Number(mt) : null,
+                   models: models, includeContext: includeContext};
+  if (order.length) payload.order = order;
   try {
     const r = await fetch('/api/dialog/start', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({question: q, maxTurns: mt ? Number(mt) : null,
-                            order: order, models: models, includeContext: includeContext})
+      body: JSON.stringify(payload)
     });
     const s = await r.json();
     setMsg(s.message || ('HTTP ' + r.status));
@@ -3079,7 +3153,12 @@ loadArchive();
 </script>
 </body>
 </html>
-""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setMsg"))
+""".replace("__COMMON_PASTE_JS__", COMMON_PASTE_JS.replace("__NOTE__", "setMsg")
+).replace("__DLG_ORDER_DEFAULT__", ",".join(DIALOG_ORDER)
+).replace("__DLG_MODEL_GOOGLE__", DIALOG_MODELS["google"]
+).replace("__DLG_MODEL_DEEPSEEK__", DIALOG_MODELS["deepseek"]
+).replace("__DLG_MODEL_MIMO__", DIALOG_MODELS["mimo"]
+).replace("__DLG_MODEL_OLLAMA__", DIALOG_MODELS["ollama"])
 
 HTML_QUEUE = """<!doctype html>
 <html lang="ru">
@@ -3549,29 +3628,36 @@ def _job_dispatcher(entry):
 
 
 def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "", job_meta=None):
+    """P3.013/P4.019: поставить задачу в FIFO-очередь или запустить сразу.
+
+    Возвращает пару (job_id, reason): при успехе (job_id, ""), при отказе
+    (None, причина) — причина фиксируется под JOB_LOCK, чтобы вызывающий код
+    не угадывал её повторной проверкой после отпускания лока.
+    """
     mode = "sync" if sync_only else "run"
     meta = job_meta if isinstance(job_meta, dict) else {}
     entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
     with JOB_LOCK:
         # P4.019: во время диалога новые задачи очереди не запускаются.
         if dialog_is_running():
-            return None
+            return None, ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
+                          "не запускается одновременно с ним")
         if CURRENT_JOB["running"]:
-            # Переполнение очереди → None → 409; откат копии inbox\ в
-            # save_archive/start_round_run срабатывает как раньше.
+            # Переполнение очереди → (None, причина) → 409; откат копии inbox\
+            # в save_archive/start_round_run срабатывает как раньше.
             if len(JOB_QUEUE) >= MAX_JOB_QUEUE:
-                return None
+                return None, f"очередь задач переполнена (лимит {MAX_JOB_QUEUE})"
             # Очередной id: id текущей задачи + её позиция в очереди + 1.
             entry["id"] = CURRENT_JOB["id"] + len(JOB_QUEUE) + 1
             JOB_QUEUE.append(entry)
             CURRENT_JOB["queued"] = len(JOB_QUEUE)
-            return entry["id"]
+            return entry["id"], ""
         entry["id"] = CURRENT_JOB["id"] + 1
         _begin_job_locked(entry)
         job_id = entry["id"]
 
     threading.Thread(target=_job_dispatcher, args=(entry,), daemon=True).start()
-    return job_id
+    return job_id, ""
 
 
 def save_round_prompt(project, date_key, round_no, base, text, run=False):
@@ -3652,11 +3738,10 @@ def start_round_run(project, date_key, round_no, base):
         write_queue_map(qmap)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
     meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b}
-    job_id = start_background_job(
+    job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
     if job_id is None:
-        busy = job_busy_message()
         with SAVE_LOCK:
             try:
                 (INBOX / fname).unlink()
@@ -3706,19 +3791,13 @@ DIALOG_LOCK = threading.Lock()
 DIALOG_PROC_LOCK = threading.Lock()
 # P4.020: активный дочерний процесс хода — stop_dialog() завершает его дерево.
 DIALOG_ACTIVE = {"proc": None, "who": "", "turn": 0}
-DIALOG_ORDER = ("google", "deepseek", "mimo")
 DIALOG_AGENTS = {
     "google": "google-ai",
     "deepseek": "queue-readonly",
     "mimo": "queue-readonly",
     "ollama": "queue-readonly",
 }
-DIALOG_MODELS = {
-    "google": "opencode/deepseek-v4.1-flash-free",
-    "deepseek": "opencode/deepseek-v4.1-flash-free",
-    "mimo": "opencode/mimo-v2.6-flash-free",
-    "ollama": "ollama/qwen2.5-coder:14b",
-}
+# DIALOG_ORDER/DIALOG_MODELS объявлены выше HTML_ARCHIVE (placeholder-поля UI).
 # P4.028: локальный запасной участник ollama не входит в DIALOG_ORDER и
 # подключается только при явном указании в order (UI/API/CLI).
 DIALOG_LABELS = {
@@ -3892,14 +3971,6 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
 def dialog_is_running() -> bool:
     with DIALOG_LOCK:
         return bool(DIALOG["running"])
-
-
-def job_busy_message() -> str:
-    """P4.019: причина, по которой задача очереди не запускается сейчас."""
-    if dialog_is_running():
-        return ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
-                "не запускается одновременно с ним")
-    return "feed.ps1 уже запущен"
 
 
 def dialog_total_timeout() -> float:
@@ -4896,11 +4967,10 @@ def save_archive(project: str, slug: str, text: str, run: bool):
         atomic_write(INBOX / fname, content + "\n")
     prefix = f"Создан Анализ\\{date_key}\\Проекты\\{project}\\Вход\\{fname}\n"
     if run:
-        job_id = start_background_job(sync_only=False, prefix=prefix)
+        job_id, busy = start_background_job(sync_only=False, prefix=prefix)
         if job_id is None:
             # Симметрично start_round_run: копия в inbox не должна лежать
             # необработанной; архивная копия в Вход\ остаётся.
-            busy = job_busy_message()
             with SAVE_LOCK:
                 try:
                     (INBOX / fname).unlink()
@@ -5215,9 +5285,9 @@ class Handler(BaseHTTPRequestHandler):
                     atomic_write(INBOX / fname, text.strip() + "\n")
                 prefix = f"Создан inbox\\{fname}\n"
                 if payload.get("run"):
-                    job_id = start_background_job(sync_only=False, prefix=prefix)
+                    job_id, busy = start_background_job(sync_only=False, prefix=prefix)
                     if job_id is None:
-                        self._send_json(409, {"message": (prefix + f"Не запущено: {job_busy_message()}.").strip()})
+                        self._send_json(409, {"message": (prefix + f"Не запущено: {busy}.").strip()})
                         return
                     self._send_json(202, {
                         "job_id": job_id,
@@ -5324,9 +5394,9 @@ class Handler(BaseHTTPRequestHandler):
             code, result = stop_dialog()
             self._send_json(code, result)
         elif path == "/api/run":
-            job_id = start_background_job(sync_only=False)
+            job_id, busy = start_background_job(sync_only=False)
             if job_id is None:
-                self._send_json(409, {"message": f"Не запущено: {job_busy_message()}."})
+                self._send_json(409, {"message": f"Не запущено: {busy}."})
                 return
             self._send_json(202, {"job_id": job_id, "message": f"Запущена задача #{job_id}."})
         else:
@@ -6028,6 +6098,13 @@ def main():
             st, data = req("POST", "/api/archive/save",
                            {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
             ok(st == 409, f"archive/save при переполненной очереди: ожидался 409, получен {st}")
+            ok("очередь задач переполнена (лимит 1)" in (data.get("message") or "")
+               and "feed.ps1 уже запущен" not in (data.get("message") or ""),
+               f"переполненная очередь archive/save: причина не названа: {data.get('message')!r}")
+            st_over, data_over = req("POST", "/api/run", {})
+            ok(st_over == 409 and "очередь задач переполнена (лимит 1)" in (data_over.get("message") or "")
+               and "feed.ps1 уже запущен" not in (data_over.get("message") or ""),
+               f"/api/run при переполненной очереди: {st_over} {data_over}")
         finally:
             ui.MAX_JOB_QUEUE = old_max_queue
         today = time.strftime("%d%m%y")
@@ -7085,8 +7162,21 @@ def main():
         os.environ["FAKE_OPENCODE_MODE"] = ""
         for needle in ('id="dlg-order"', 'id="dlg-model-google"', 'id="dlg-model-deepseek"',
                        'id="dlg-model-mimo"', 'id="dlg-model-ollama"', 'id="dlg-context"',
-                       "order: order, models: models, includeContext: includeContext"):
+                       "const payload = {question: q, maxTurns: mt ? Number(mt) : null,",
+                       "if (order.length) payload.order = order;"):
             ok(needle in archive_html, f"P4.021/P4.025: в HTML_ARCHIVE нет {needle!r}")
+        # P4.021: value пустой, дефолты — в placeholder из Python-констант
+        order_tag = (f'<input id="dlg-order" value="" '
+                     f'placeholder="{",".join(ui.DIALOG_ORDER)}"')
+        ok(order_tag in archive_html,
+           f"dlg-order: ожидался пустой value и placeholder из DIALOG_ORDER: {order_tag}")
+        for w, m in ui.DIALOG_MODELS.items():
+            model_tag = f'<input id="dlg-model-{w}" value="" placeholder="{m}"'
+            ok(model_tag in archive_html,
+               f"dlg-model-{w}: ожидался пустой value и placeholder из DIALOG_MODELS: {model_tag}")
+        ok('value="opencode/' not in archive_html and 'value="ollama/' not in archive_html
+           and "__DLG_" not in archive_html,
+           "P4.021: в HTML_ARCHIVE остались захардкоженные value моделей или неподставленный плейсхолдер")
 
         # 32б. round.py dialog: --models, --order ollama, --include-context (CLI)
         cli_env = os.environ.copy()
@@ -7489,7 +7579,9 @@ OpenCode в режиме только чтения и раскладывает �
   `ошибка(1)`, попытка переноса в `failed\`, остальные файлы обрабатываются.
   Маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===` разбираются
   только в начале строки (`(?ms)`), `Remove-FenceLines` снимает лишь внешнюю
-  обёртку ```...``` (внутренние блоки кода сохраняются). Логи `logs\` ротируются
+  обёртку ```...```, только если она одна на весь ответ: отдельные блоки
+  (например, ```text ... ``` и следом ```json ... ```) сохраняются, внутренние
+  блоки кода тоже. Логи `logs\` ротируются
   по `-LogMaxFiles` (по умолчанию 200, 0 отключает): после записи нового лога
   самые старые `*.log` сверх лимита удаляются.
 - `test-feed.ps1` — автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM):
@@ -7545,7 +7637,7 @@ OpenCode в режиме только чтения и раскладывает �
   правила достоверности в промте, клиентский экспорт `.md`/`.txt` в Node
   (Blob + `<a download>`, без сервера), `confirm()` перед повторным стартом,
   инкрементальное дописывание ходов и индикатор на `/queue`. Временный каталог
-  удаляется; всего 332 проверки.
+  удаляется; всего 341 проверка.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -7747,8 +7839,9 @@ dialog_running}`: `queued` — число задач в FIFO-очереди (а�
   `/api/run` работают так же фоново (202/409), `run: false` синхронно
   регистрирует файл (200). Пока задача идёт, второй запуск встаёт в
   FIFO-очередь (202 со следующим `job_id`), 409 — только при переполнении
-  очереди (32 задачи) или пока идёт диалог (P4.019: задача очереди и диалог
-  взаимно исключаются).
+  очереди (32 задачи, сообщение «очередь задач переполнена (лимит 32)»)
+  или пока идёт диалог (P4.019: задача очереди и диалог
+  взаимно исключаются); причина отказа фиксируется под `JOB_LOCK`.
 - `GET /api/file?path=...` — файлы из `verdicts\`, `prompts\`, `logs\`,
   `done\`, `inbox\`, `failed\`.
 - `GET /api/dialog` — состояние диалога `{running, question, order, labels,
@@ -7831,7 +7924,12 @@ switch models.` (exit 1) — живого LLM-прогона не было, P4.0
 `opencode/mimo-v2.6-flash-free`. `models`/`--models` переопределяет модель
 каждого участника (`google=…,deepseek=…,mimo=…,ollama=…`, непустые строки
 вида `opencode/…` или `ollama/…:tag`); при новом старте без `models` набор
-сбрасывается к моделям по умолчанию (P4.021). Локальный запасной участник
+сбрасывается к моделям по умолчанию (P4.021). Поля формы архива
+`dlg-order`/`dlg-model-*` имеют пустой `value` и `placeholder` из
+`DIALOG_ORDER`/`DIALOG_MODELS` (подставляются при сборке `HTML_ARCHIVE`);
+`dialogStart()` шлёт `order` только для непустого поля и включает в `models`
+только непустые поля, поэтому пустые поля применяют актуальный серверный
+дефолт и не перебивают его при смене констант. Локальный запасной участник
 `ollama` (агент `queue-readonly`, модель `ollama/qwen2.5-coder:14b`) в
 `DIALOG_ORDER` не входит и подключается только явным `order`/`--order`
 (например, `ollama` или `deepseek,ollama`) — без установленного/настроенного

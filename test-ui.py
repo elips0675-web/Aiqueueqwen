@@ -257,6 +257,13 @@ def main():
             st, data = req("POST", "/api/archive/save",
                            {"project": "P1", "slug": "busy", "text": "Текст при занятой задаче", "run": True})
             ok(st == 409, f"archive/save при переполненной очереди: ожидался 409, получен {st}")
+            ok("очередь задач переполнена (лимит 1)" in (data.get("message") or "")
+               and "feed.ps1 уже запущен" not in (data.get("message") or ""),
+               f"переполненная очередь archive/save: причина не названа: {data.get('message')!r}")
+            st_over, data_over = req("POST", "/api/run", {})
+            ok(st_over == 409 and "очередь задач переполнена (лимит 1)" in (data_over.get("message") or "")
+               and "feed.ps1 уже запущен" not in (data_over.get("message") or ""),
+               f"/api/run при переполненной очереди: {st_over} {data_over}")
         finally:
             ui.MAX_JOB_QUEUE = old_max_queue
         today = time.strftime("%d%m%y")
@@ -1314,8 +1321,21 @@ def main():
         os.environ["FAKE_OPENCODE_MODE"] = ""
         for needle in ('id="dlg-order"', 'id="dlg-model-google"', 'id="dlg-model-deepseek"',
                        'id="dlg-model-mimo"', 'id="dlg-model-ollama"', 'id="dlg-context"',
-                       "order: order, models: models, includeContext: includeContext"):
+                       "const payload = {question: q, maxTurns: mt ? Number(mt) : null,",
+                       "if (order.length) payload.order = order;"):
             ok(needle in archive_html, f"P4.021/P4.025: в HTML_ARCHIVE нет {needle!r}")
+        # P4.021: value пустой, дефолты — в placeholder из Python-констант
+        order_tag = (f'<input id="dlg-order" value="" '
+                     f'placeholder="{",".join(ui.DIALOG_ORDER)}"')
+        ok(order_tag in archive_html,
+           f"dlg-order: ожидался пустой value и placeholder из DIALOG_ORDER: {order_tag}")
+        for w, m in ui.DIALOG_MODELS.items():
+            model_tag = f'<input id="dlg-model-{w}" value="" placeholder="{m}"'
+            ok(model_tag in archive_html,
+               f"dlg-model-{w}: ожидался пустой value и placeholder из DIALOG_MODELS: {model_tag}")
+        ok('value="opencode/' not in archive_html and 'value="ollama/' not in archive_html
+           and "__DLG_" not in archive_html,
+           "P4.021: в HTML_ARCHIVE остались захардкоженные value моделей или неподставленный плейсхолдер")
 
         # 32б. round.py dialog: --models, --order ollama, --include-context (CLI)
         cli_env = os.environ.copy()

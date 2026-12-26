@@ -41,10 +41,19 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 332 проверок (сценарии 28–34, включая Node-харнессы UI); волна 6
+расширен до 341 проверки (сценарии 28–34, включая Node-харнессы UI, плюс
+проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
+placeholder-поля моделей); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
 limit reached` (exit 1), поэтому P4.016/P4.017 оставлены открытыми с пометкой
-«не проверено на живом стенде».
+«не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
+счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
+причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
+`job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
+имеют пустой `value` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`,
+`dialogStart()` шлёт `order` только для непустого поля; `Remove-FenceLines`
+в `feed.ps1` снимает обёртку только при одном внешнем блоке на весь ответ;
+описание `start-ui.cmd` в этом файле обновлено по факту (`%~dp0`).
 Главное новое — диалог «Режим ИИ
 Google ↔ deepseek ↔ mimo»:
 оркестратор в `ui.py` (`DIALOG` под `DIALOG_LOCK`) гонит участников по кругу,
@@ -110,7 +119,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
 | `ui.py` | Локальный веб-интерфейс: архив разборов (`/`), очередь (`/queue`), вложенные раунды, API раундов и карантинного экспорта, кнопки вставки/очистки поля, Python 3, stdlib |
-| `start-ui.cmd` | Запуск `ui.py` из `D:\ai-queue` |
+| `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
 | `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.016, P4.017 — не проверено на живом стенде; 2 / 68) |
@@ -461,7 +470,12 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   транскрипт на клиенте (`Blob` + `URL.createObjectURL` + `<a download>` +
   `URL.revokeObjectURL`), не обращаясь к серверу и не создавая файлов в ROOT
   (P4.022); `dialogStart()` при непустой истории сначала спрашивает
-  `confirm()` (P4.033). CLI —
+  `confirm()` (P4.033). Поля формы `dlg-order` и `dlg-model-*` имеют пустой
+  `value` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS` (подставляются
+  при сборке `HTML_ARCHIVE`); `dialogStart()` отправляет `order` только для
+  непустого поля и включает в `models` только непустые поля, поэтому пустые
+  поля применяют актуальный серверный дефолт и не перебивают его при смене
+  констант (P4.021). CLI —
   `round.py dialog --question … [--max-turns N] [--order …] [--models
   кто=модель,…] [--include-context] [--timeout] [--json]`.
 - `do_GET`/`do_POST`: переданный `Host` должен быть `127.0.0.1:8765` или
@@ -489,9 +503,11 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   проверка, что это объект, обёрнуты в `try/except (ValueError,
   UnicodeDecodeError)` → HTTP 400 с JSON-ошибкой.
 - Фоновые задачи: `start_background_job(sync_only, prefix)` под `JOB_LOCK`
-  ставит задачу в FIFO-очередь `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`),
-  если `CURRENT_JOB["running"]`; при переполнении возвращает `None` → 409.
-  Свободная задача сразу стартует: увеличивается `id`, ставится
+  возвращает пару `(job_id, reason)`: ставит задачу в FIFO-очередь
+  `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`), если `CURRENT_JOB["running"]`;
+  при переполнении — `(None, "очередь задач переполнена (лимит 32)")` → 409,
+  во время диалога — `(None, "идёт диалог …")` → 409 (причина фиксируется под
+  `JOB_LOCK` и не пересчитывается после его отпускания). Свободная задача сразу стартует: увеличивается `id`, ставится
   `running=true`, `mode` (`sync`/`run`), `started_at`,
   `output = prefix + "Выполняется..."`, `queued = len(JOB_QUEUE)` и стартует
   daemon-поток-диспетчер. Диспетчер выполняет `run_feed(sync_only=...)`,
@@ -527,8 +543,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   что кнопка «Обновить») и печатает сводку `{synced, root, projects, rows}`
   (P3.012). Своей логики путей и
   раскладки файлов нет; `--root` задаёт `AI_QUEUE_ROOT` до импорта `ui`.
-- Запуск `start-ui.cmd`: `@echo off`, `cd /d D:\ai-queue`,
-  `python D:\ai-queue\ui.py`.
+- Запуск `start-ui.cmd`: `@echo off`, `setlocal`, `cd /d "%~dp0"`; корень
+  очереди — уже заданная `AI_QUEUE_ROOT`, иначе `D:\ai-queue` (если есть),
+  иначе каталог скрипта `%~dp0` (печатается `AI_QUEUE_ROOT=...`), затем
+  `python "%~dp0ui.py"`. Проект не обязан лежать в `D:\ai-queue` (AQ-005).
 
 ## 6. `opencode.jsonc`
 
@@ -726,7 +744,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **332 проверки**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **341 проверка**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -820,7 +838,16 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 соседний `normal.txt` обработан), 9а–9ж (`НЕТ_МАРКЕРОВ`; `ошибка(2)` без
 `agent-prompt.txt`; `ошибка(127)` без CLI и при функции `opencode`;
 коллизия имён `_2`; UTF-8 BOM; `-OnlyFile` несуществующего имени) и 10
-(ротация `logs\` по `-LogMaxFiles 2`); `node --check` JS — exit 0;
+(ротация `logs\` по `-LogMaxFiles 2`), 10б (`Remove-FenceLines` по AST
+`feed.ps1`: ответ из двух отдельных блоков ```text ... ``` + ```json ... ```
+не теряет заборы, одиночная внешняя обёртка снимается); сценарии 6 и 32
+`test-ui.py` дополнены по аудиту 26.12.2026: при `MAX_JOB_QUEUE = 1` и
+`/api/archive/save`, и `/api/run` получают 409 «очередь задач переполнена
+(лимит 1)» без «feed.ps1 уже запущен»; поля `dlg-order`/`dlg-model-*` имеют
+`value=""` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`, в HTML нет
+захардкоженных `value="opencode/…"`/`value="ollama/…"` и неподставленных
+`__DLG_*__`, `dialogStart()` собирает `payload` и добавляет `order` только
+при непустом поле; `node --check` JS — exit 0;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
 Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
 проверялся только подменным `opencode.cmd`; поведение `--file` в реальном

@@ -526,6 +526,21 @@ try {
     $rotRow = $state | Where-Object { $_.file -eq 'rot.txt' } | Select-Object -First 1
     Assert-True ($null -ne $rotRow -and $rotRow.status -eq 'скормил' -and $rotRow.log -eq ('logs\' + $rotLog.Name)) ("ротация logs: строка rot.txt не ссылается на оставшийся лог: " + $(if ($rotRow) { $rotRow.log } else { 'нет строки' }))
 
+    # 10б. P4.004: внешняя обёртка снимается, только если она одна на весь
+    # ответ; ответ из двух отдельных блоков кода (```text ... ``` и
+    # ```json ... ```) не должен терять заборы, а одиночная обёртка — сниматься.
+    $astAll = [System.Management.Automation.Language.Parser]::ParseFile($feedPath, [ref]$tokens, [ref]$parseErrors)
+    $fnAst = $astAll.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-FenceLines' }, $true) | Select-Object -First 1
+    Assert-True ($null -ne $fnAst) "Remove-FenceLines не найдена в feed.ps1."
+    Invoke-Expression $fnAst.Extent.Text
+    $twoBlocks = @('```text', 'первый блок', '```', 'середина', '```json', '{"ok": true}', '```') -join "`n"
+    $resTwo = Remove-FenceLines $twoBlocks
+    Assert-True ($resTwo -match '(?m)^```text\r?$' -and $resTwo -match '(?m)^```json\r?$' -and $resTwo -match '(?m)^```\r?$') ("Remove-FenceLines срезала заборы у двух отдельных блоков: " + $resTwo)
+    Assert-True ($resTwo.Trim() -eq $twoBlocks.Trim()) "Remove-FenceLines изменила текст из двух отдельных блоков."
+    $oneWrap = @('```text', '===VERDICT===', 'ACCEPT', '```') -join "`n"
+    $resOne = Remove-FenceLines $oneWrap
+    Assert-True ($resOne -notmatch '```' -and $resOne -match '===VERDICT===' -and $resOne -match 'ACCEPT') ("Remove-FenceLines не сняла одиночную внешнюю обёртку: " + $resOne)
+
     # 11. Временные файлы state.tsv.<PID>.tmp и .bak не остаются
     $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -File | Where-Object { $_.Name -match '^state\.tsv\.\d+\.(tmp|bak)$' })
     Assert-True ($tmpStateFiles.Count -eq 0) ("остались временные файлы state: " + ($tmpStateFiles.Name -join ', '))

@@ -259,6 +259,22 @@ function Remove-FenceLines {
     $openFence = $lines[$first] -match '^\s*```[A-Za-z0-9_+.-]*\s*$'
     $closeFence = $lines[$last] -match '^\s*```\s*$'
     if (-not ($openFence -and $closeFence)) { return ($Text.Trim()) }
+    # P4.004: снимаем обёртку, только если она одна на весь ответ: если
+    # открывающий забор закрывается раньше последней строки (например, ответ
+    # начинается блоком ```text и заканчивается другим блоком ```json), первая
+    # и последняя строки принадлежат разным блокам — не срезаем их.
+    $depth = 1
+    $singleWrap = $true
+    for ($i = $first + 1; $i -lt $last; $i++) {
+        $ln = $lines[$i]
+        if ($ln -match '^\s*```\s*$') {
+            $depth--
+            if ($depth -le 0) { $singleWrap = $false; break }
+        } elseif ($ln -match '^\s*```[A-Za-z0-9_+.-]*\s*$') {
+            $depth++
+        }
+    }
+    if (-not $singleWrap -or $depth -ne 1) { return ($Text.Trim()) }
     $kept = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($i -eq $first -or $i -eq $last) { continue }
