@@ -1043,6 +1043,8 @@ def main():
         ok("https://www.google.com/" in g_text and "«Режим ИИ»" in g_text
            and "udm=50" in g_text and "aimode" not in g_text,
            "P4.014: описание google-ai не про главную Google/Режим ИИ/udm=50")
+        ok("https://www.google.com/search?q=" in g_text,
+           "P4.014: в google-ai нет запасного перехода /search?q=...&udm=50")
         ok(all(x in g_text for x in ("file://", "chrome://", "localhost",
                                      "127.0.0.1", "https://www.google.com/*",
                                      "https://*.google.com/*")),

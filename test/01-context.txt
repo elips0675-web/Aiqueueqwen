@@ -25,7 +25,9 @@ P4.035, P4.036, P4.013, P4.014, P4.027 (`agent-prompt.txt` переведён н
 английский при русских метках `===STATUS===` и заголовках ходов;
 `opencode.jsonc` — deny-by-default allowlist для `queue-readonly` и
 `google-ai`, `mcp-kb` изолирован от `google-ai`, описание `google-ai` через
-главную Google → «Режим ИИ» → `udm=50`; в README — правка про `feed.lock`,
+главную Google → «Режим ИИ» → `udm=50` с запасным прямым переходом
+`https://www.google.com/search?q=...&udm=50`, если клик по кнопке оставил
+вкладку на главной; в README — правка про `feed.lock`,
 модель угроз loopback-сервера без аутентификации и риски неофициальных
 веб-прокси/отправки кода в несколько облаков), в бэклог добавлены
 P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные английские системные
@@ -41,7 +43,7 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 348 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 349 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
 placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
 найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
@@ -580,7 +582,10 @@ websearch, read, glob, grep, subagent, question, `external_directory`,
 injection → содержимое mcp-kb в URL-параметрах» закрыт правами и
 `system`-промтом. Описание агента (P4.014) обновлено: главная
 `https://www.google.com/` → кнопка «Режим ИИ» → поле «Спросите Google» →
-ответ (итоговый URL содержит `udm=50`); прямой
+ответ (итоговый URL содержит `udm=50`); если программный клик по «Режим ИИ»
+оставляет вкладку на главной, запасной шаг — прямой переход на
+`https://www.google.com/search?q=<URL-encoded question>&udm=50` (та же
+разрешённая зона `https://www.google.com/*`). Прямой
 `https://www.google.com/aimode/` в регионе отдаёт 404. `system`-промт требует
 ответа по-русски, разрешает навигацию только по `https://www.google.com/*` и
 `https://*.google.com/*`, запрещает `file://`, `chrome://`, `localhost`,
@@ -590,6 +595,15 @@ injection → содержимое mcp-kb в URL-параметрах» закр
 поэтому эти ограничения держатся на `system`-промте; в CLI без подключённого
 desktop-браузера `opencode debug agents` добавляет `browser deny`, поэтому
 живой прогон `google-ai` в этой сессии не выполнялся (P4.016/P4.017).
+Проверка 26.12.2026: бесплатный пул `opencode/*` общий — семь моделей
+(`flint-v1.1-free`, `hy4-flash-free`, `iceman-free`,
+`nemotron-3.5-super-vl-free`, `mimo-v2.6-flash-free`,
+`nemotron-3.5-lightning-free`, `big-pickle`) упали за ~0,6 с с `Free usage limit
+reached`, `muse-ember-1.1-free` — `This model is not available in your
+country`; `ollama/qwen2.5-coder:14b` в роли `google-ai` выдала JSON с `udm=50`
+без единого tool call (повтор с `--format json` — `status: "-"`,
+`error: "Ошибка в обработке запроса"`, тоже без tool calls) — такой отчёт не
+засчитан.
 
 Важно: `feed.ps1` сам читает входной файл (PowerShell), а агенту передаёт
 текст или `--file` как вложение, поэтому `external_directory: deny` не мешает
@@ -749,7 +763,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **348 проверок**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **349 проверок**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
