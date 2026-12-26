@@ -634,6 +634,41 @@ def main():
                 os.environ["DIALOG_LOG_DIR"] = old_dlg_dir
             shutil.rmtree(dlg_logs, ignore_errors=True)
 
+        # 20в2. P4.015: ротация логов диалога по DIALOG_LOG_MAX_FILES —
+        # после записи нового лога самые старые *.log сверх лимита удаляются
+        rot_logs = Path(tempfile.mkdtemp(prefix="ai-queue-dlg-rot-"))
+        old_dlg_dir2 = os.environ.get("DIALOG_LOG_DIR")
+        old_dlg_max = os.environ.get("DIALOG_LOG_MAX_FILES")
+        os.environ["DIALOG_LOG_DIR"] = str(rot_logs)
+        os.environ["DIALOG_LOG_MAX_FILES"] = "2"
+        try:
+            old1 = rot_logs / "2000-01-01_00-00-00_000__1_t01_deepseek.log"
+            old2 = rot_logs / "2000-01-02_00-00-00_000__1_t02_deepseek.log"
+            old1.write_text("old1\n", encoding="utf-8")
+            old2.write_text("old2\n", encoding="utf-8")
+            os.utime(old1, (946684800, 946684800))
+            os.utime(old2, (946771200, 946771200))
+            new_log = ui.write_dialog_log(3, "mimo", "queue-readonly", "m", 0.1, 0,
+                                          "p", "o", "", "")
+            ok(bool(new_log) and Path(new_log).is_file(),
+               f"лог диалога не записан: {new_log!r}")
+            remaining = sorted(rot_logs.glob("*.log"))
+            ok([p.name for p in remaining] == [old2.name, Path(new_log).name],
+               f"ротация логов диалога: осталось {[p.name for p in remaining]}")
+            ok(not old1.exists(), "самый старый лог диалога не удалён")
+            ok("turn: 3" in Path(new_log).read_text(encoding="utf-8"),
+               "новый лог диалога повреждён")
+        finally:
+            if old_dlg_dir2 is None:
+                os.environ.pop("DIALOG_LOG_DIR", None)
+            else:
+                os.environ["DIALOG_LOG_DIR"] = old_dlg_dir2
+            if old_dlg_max is None:
+                os.environ.pop("DIALOG_LOG_MAX_FILES", None)
+            else:
+                os.environ["DIALOG_LOG_MAX_FILES"] = old_dlg_max
+            shutil.rmtree(rot_logs, ignore_errors=True)
+
         # 20г. P3.012: CLI `round.py sync` подхватывает консольный прогон
         # feed.ps1 (ui.py при этом не запускался) и раскладывает артефакты
         cli_proj = tmp / "Анализ" / today / "Проекты" / "CliSync" / "Вход"

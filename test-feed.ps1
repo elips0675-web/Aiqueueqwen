@@ -38,6 +38,7 @@ if ($parseErrors -and $parseErrors.Count -gt 0) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ai-queue-test-" + [guid]::NewGuid().ToString('N'))
 $fakeBin = Join-Path $tmpRoot 'bin'
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $oldPath = $env:PATH
 $oldMode = $env:FAKE_OPENCODE_MODE
 $script:lockStream = $null
@@ -48,7 +49,7 @@ function Invoke-Feed {
     $oldEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & powershell @all 2>&1 | Out-String
+        $output = & $psExe @all 2>&1 | Out-String
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $oldEap
@@ -95,6 +96,10 @@ if "%FAKE_OPENCODE_MODE%"=="prompt-inner" (
   echo -
   echo ===END===
   echo ```
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="nomarkers" (
+  echo no markers here
   exit /b 0
 )
 echo ```text
@@ -256,7 +261,7 @@ try {
     try {
         [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\locked-state.txt'), "Текст при занятом state.tsv`n", $utf8NoBom)
         $feedArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $feedPath, '-Root', $tmpRoot, '-SyncOnly')
-        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $feedArgs -PassThru -WindowStyle Hidden
+        $proc = Start-Process -FilePath $psExe -ArgumentList $feedArgs -PassThru -WindowStyle Hidden
         Start-Sleep -Milliseconds 700
         $holder.Dispose()
         $holder = $null
@@ -369,8 +374,160 @@ try {
     Assert-True ($null -ne $normalRow -and $normalRow.status -eq 'скормил') "нормальный файл должен обработаться после сбоя залоченного."
     $env:FAKE_OPENCODE_MODE = ''
 
-    # 8. Временные файлы state.tsv.<PID>.tmp не остаются
-    $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -Filter 'state.tsv.*.tmp' -ErrorAction SilentlyContinue)
+    # 9а. P4.011: НЕТ_МАРКЕРОВ — успешный код без маркеров
+    $env:FAKE_OPENCODE_MODE = 'nomarkers'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\nomarkers.txt'), "Текст без маркеров`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'nomarkers.txt')
+    Assert-True ($r.Code -eq 0) ("НЕТ_МАРКЕРОВ: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $nomarkRow = $state | Where-Object { $_.file -eq 'nomarkers.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $nomarkRow -and $nomarkRow.status -eq 'НЕТ_МАРКЕРОВ') ("НЕТ_МАРКЕРОВ: статус " + $(if ($nomarkRow) { $nomarkRow.status } else { 'нет строки' }))
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\nomarkers.txt')) "НЕТ_МАРКЕРОВ: файл не перенесён в failed\."
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\nomarkers.verdict.txt'))) "НЕТ_МАРКЕРОВ: вердикт не должен создаваться."
+    Assert-True ($nomarkRow.log -match '^logs\\') "НЕТ_МАРКЕРОВ: в строке нет ссылки на лог."
+    $nomarkLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nomarkRow.log), $utf8NoBom)
+    Assert-True ($nomarkLog -match 'no markers here') "НЕТ_МАРКЕРОВ: в логе нет вывода вызова."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 9б. P4.011: ошибка(2) — нет agent-prompt.txt (LLM не вызывается)
+    $agentPromptPath = Join-Path $tmpRoot 'agent-prompt.txt'
+    $agentPromptBak = Join-Path $tmpRoot 'agent-prompt.saved'
+    [System.IO.File]::Copy($agentPromptPath, $agentPromptBak, $true)
+    Remove-Item -LiteralPath $agentPromptPath -Force
+    try {
+        $env:FAKE_OPENCODE_MODE = 'fail'
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\noprompt.txt'), "Файл без agent-prompt`n", $utf8NoBom)
+        $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'noprompt.txt')
+        Assert-True ($r.Code -eq 0) ("ошибка(2): exit=" + $r.Code + " " + $r.Output)
+    } finally {
+        if (Test-Path -LiteralPath $agentPromptBak) {
+            Move-Item -LiteralPath $agentPromptBak -Destination $agentPromptPath -Force
+        }
+        $env:FAKE_OPENCODE_MODE = ''
+    }
+    $state = Get-StateRows
+    $nopromptRow = $state | Where-Object { $_.file -eq 'noprompt.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $nopromptRow -and $nopromptRow.status -eq 'ошибка(2)') ("ошибка(2): статус " + $(if ($nopromptRow) { $nopromptRow.status } else { 'нет строки' }))
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\noprompt.txt')) "ошибка(2): файл не перенесён в failed\."
+    $nopromptLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nopromptRow.log), $utf8NoBom)
+    Assert-True ($nopromptLog -match 'Не найден системный промт') "ошибка(2): в логе нет причины."
+
+    # 9в/9г. P4.011 + P4.010: нет CLI (ошибка(127)); функция opencode не
+    # подменяет приложение — Resolve-Opencode берёт только Application.
+    $oldPath2 = $env:PATH
+    $oldLocal = $env:LOCALAPPDATA
+    $emptyLocal = Join-Path $tmpRoot 'empty-localappdata'
+    New-Item -ItemType Directory -Path $emptyLocal -Force | Out-Null
+    try {
+        $env:PATH = (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
+        $env:LOCALAPPDATA = $emptyLocal
+        $env:FAKE_OPENCODE_MODE = ''
+
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\nocli.txt'), "Файл без CLI`n", $utf8NoBom)
+        $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'nocli.txt')
+        Assert-True ($r.Code -eq 0) ("ошибка(127): exit=" + $r.Code + " " + $r.Output)
+        $state = Get-StateRows
+        $nocliRow = $state | Where-Object { $_.file -eq 'nocli.txt' } | Select-Object -First 1
+        Assert-True ($null -ne $nocliRow -and $nocliRow.status -eq 'ошибка(127)') ("ошибка(127): статус " + $(if ($nocliRow) { $nocliRow.status } else { 'нет строки' }))
+        Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\nocli.txt')) "ошибка(127): файл не перенесён в failed\."
+        $nocliLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nocliRow.log), $utf8NoBom)
+        Assert-True ($nocliLog -match 'Не найден CLI opencode') "ошибка(127): в логе нет причины."
+
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\func-opencode.txt'), "Файл с функцией opencode`n", $utf8NoBom)
+        $cmdText = "function opencode { 'fake-function' }; & '" + $feedPath + "' -Root '" + $tmpRoot + "' -OnlyFile 'func-opencode.txt'"
+        $oldEapCmd = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $out = & $psExe -NoProfile -ExecutionPolicy Bypass -Command $cmdText 2>&1 | Out-String
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $oldEapCmd
+        }
+        Assert-True ($code -eq 0) ("функция opencode: exit=" + $code + " " + $out)
+        $state = Get-StateRows
+        $funcRow = $state | Where-Object { $_.file -eq 'func-opencode.txt' } | Select-Object -First 1
+        Assert-True ($null -ne $funcRow -and $funcRow.status -eq 'ошибка(127)') ("функция opencode не отфильтрована (ожидался ошибка(127), получено " + $(if ($funcRow) { $funcRow.status } else { 'нет строки' }) + ").")
+        Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\func-opencode.txt')) "функция opencode: файл не перенесён в failed\."
+        $funcLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $funcRow.log), $utf8NoBom)
+        Assert-True ($funcLog -match 'Не найден CLI opencode') "функция opencode: в логе нет причины."
+    } finally {
+        $env:PATH = $oldPath2
+        $env:LOCALAPPDATA = $oldLocal
+        $env:FAKE_OPENCODE_MODE = ''
+    }
+
+    # 9д. P4.011: коллизия имён — вердикт, промт и файл в done\ получают _2
+    $env:FAKE_OPENCODE_MODE = 'prompt'
+    $collisionIn = Join-Path $tmpRoot 'inbox\prompted.txt'
+    [System.IO.File]::WriteAllText($collisionIn, "Другой текст для коллизии имён`n", $utf8NoBom)
+    $collisionHash = (Get-FileHash -LiteralPath $collisionIn -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted.txt')) "коллизия: нет исходного done\prompted.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\prompted.verdict.txt')) "коллизия: нет исходного вердикта."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'prompts\prompted.google.txt')) "коллизия: нет исходного промта."
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'prompted.txt')
+    Assert-True ($r.Code -eq 0) ("коллизия _2: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $collisionRow = $state | Where-Object { $_.sha256 -eq $collisionHash } | Select-Object -First 1
+    Assert-True ($null -ne $collisionRow -and $collisionRow.status -eq 'скормил') "коллизия _2: строка не скормил."
+    Assert-True ($collisionRow.verdict_file -eq 'verdicts\prompted_2.verdict.txt') ("коллизия: verdict_file " + $collisionRow.verdict_file)
+    Assert-True ($collisionRow.google_prompt_file -eq 'prompts\prompted_2.google.txt') ("коллизия: google_prompt_file " + $collisionRow.google_prompt_file)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\prompted_2.verdict.txt')) "коллизия: не создан verdicts\prompted_2.verdict.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'prompts\prompted_2.google.txt')) "коллизия: не создан prompts\prompted_2.google.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted_2.txt')) "коллизия: не создан done\prompted_2.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted.txt')) "коллизия: перезаписан исходный done\prompted.txt."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 9е. P4.011: файл с UTF-8 BOM обрабатывается, хеш считается по байтам с BOM
+    $bomEnc = New-Object System.Text.UTF8Encoding -ArgumentList $true
+    $bomIn = Join-Path $tmpRoot 'inbox\bom.txt'
+    [System.IO.File]::WriteAllText($bomIn, "Текст с UTF-8 BOM`n", $bomEnc)
+    $bomHash = (Get-FileHash -LiteralPath $bomIn -Algorithm SHA256).Hash.ToLowerInvariant()
+    $bomBytesIn = [System.IO.File]::ReadAllBytes($bomIn)
+    Assert-True ($bomBytesIn.Length -ge 3 -and $bomBytesIn[0] -eq 0xEF -and $bomBytesIn[1] -eq 0xBB -and $bomBytesIn[2] -eq 0xBF) "BOM: тестовый файл не начинается с BOM."
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'bom.txt')
+    Assert-True ($r.Code -eq 0) ("BOM: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $bomRow = $state | Where-Object { $_.sha256 -eq $bomHash } | Select-Object -First 1
+    Assert-True ($null -ne $bomRow -and $bomRow.status -eq 'скормил' -and $bomRow.file -eq 'bom.txt') "BOM: файл не обработан по SHA-256 с BOM."
+    $bomDone = Join-Path $tmpRoot 'done\bom.txt'
+    Assert-True (Test-Path -LiteralPath $bomDone) "BOM: файл не перенесён в done\."
+    $bomBytesOut = [System.IO.File]::ReadAllBytes($bomDone)
+    Assert-True ($bomBytesOut.Length -ge 3 -and $bomBytesOut[0] -eq 0xEF -and $bomBytesOut[1] -eq 0xBB -and $bomBytesOut[2] -eq 0xBF) "BOM: байты BOM потеряны при переносе."
+
+    # 9ж. P4.011: -OnlyFile для несуществующего имени — exit 0, без изменений
+    $stateBeforeMissing = Get-StateRows
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'no-such-file.txt')
+    Assert-True ($r.Code -eq 0) ("-OnlyFile несуществующего: exit=" + $r.Code + " " + $r.Output)
+    $stateAfterMissing = Get-StateRows
+    Assert-True ($stateAfterMissing.Count -eq $stateBeforeMissing.Count) "-OnlyFile несуществующего изменил state.tsv."
+    Assert-True ($null -eq ($stateAfterMissing | Where-Object { $_.file -eq 'no-such-file.txt' })) "-OnlyFile несуществующего добавил строку."
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\no-such-file.txt'))) "-OnlyFile несуществующего создал файл в failed\."
+
+    # 10. P4.015: ротация logs\ по -LogMaxFiles — старые *.log сверх лимита
+    $logsDir = Join-Path $tmpRoot 'logs'
+    Get-ChildItem -LiteralPath $logsDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $oldLog1 = Join-Path $logsDir '2000-01-01_00-00-00__old1.log'
+    $oldLog2 = Join-Path $logsDir '2000-01-02_00-00-00__old2.log'
+    [System.IO.File]::WriteAllText($oldLog1, "old 1`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText($oldLog2, "old 2`n", $utf8NoBom)
+    (Get-Item -LiteralPath $oldLog1).LastWriteTimeUtc = [datetime]'2000-01-01 00:00:00'
+    (Get-Item -LiteralPath $oldLog2).LastWriteTimeUtc = [datetime]'2000-01-02 00:00:00'
+    $env:FAKE_OPENCODE_MODE = ''
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\rot.txt'), "Текст для ротации логов`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'rot.txt', '-LogMaxFiles', '2')
+    Assert-True ($r.Code -eq 0) ("ротация logs: exit=" + $r.Code + " " + $r.Output)
+    $logsAfter = @(Get-ChildItem -LiteralPath $logsDir -File -Filter '*.log')
+    Assert-True ($logsAfter.Count -eq 2) ("ротация logs: ожидалось 2 файла, осталось " + $logsAfter.Count)
+    Assert-True (-not (Test-Path -LiteralPath $oldLog1)) "ротация logs: самый старый old1 не удалён."
+    Assert-True (Test-Path -LiteralPath $oldLog2) "ротация logs: old2 удалён раньше времени."
+    $rotLog = $logsAfter | Where-Object { $_.Name -match '__rot\.log$' } | Select-Object -First 1
+    Assert-True ($null -ne $rotLog) "ротация logs: лог rot.txt не найден среди оставшихся."
+    $state = Get-StateRows
+    $rotRow = $state | Where-Object { $_.file -eq 'rot.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $rotRow -and $rotRow.status -eq 'скормил' -and $rotRow.log -eq ('logs\' + $rotLog.Name)) ("ротация logs: строка rot.txt не ссылается на оставшийся лог: " + $(if ($rotRow) { $rotRow.log } else { 'нет строки' }))
+
+    # 11. Временные файлы state.tsv.<PID>.tmp и .bak не остаются
+    $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -File | Where-Object { $_.Name -match '^state\.tsv\.\d+\.(tmp|bak)$' })
     Assert-True ($tmpStateFiles.Count -eq 0) ("остались временные файлы state: " + ($tmpStateFiles.Name -join ', '))
 
     Write-Output "OK: test-feed.ps1 прошёл все проверки."

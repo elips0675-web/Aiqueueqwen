@@ -6,7 +6,8 @@ param(
     [string]$Agent = 'queue-readonly',
     [string]$Model = 'opencode/deepseek-v4.1-flash-free',
     [int]$LockWaitSeconds = 30,
-    [int]$StateMaxRows = 500
+    [int]$StateMaxRows = 500,
+    [int]$LogMaxFiles = 200
 )
 
 $ErrorActionPreference = 'Stop'
@@ -155,16 +156,28 @@ function Write-State {
         $lines.Add(($cells -join "`t"))
     }
     $tmp = "$Path.$PID.tmp"
+    $backup = "$Path.$PID.bak"
     try {
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }
         [System.IO.File]::WriteAllLines($tmp, $lines.ToArray(), $utf8NoBom)
-        # ui.py может держать state.tsv открытым на чтение без FILE_SHARE_DELETE:
-        # Move-Item тогда падает с sharing violation. Повторяем, иначе прогон
-        # обрывался бы уже после переноса файла в done\ и строка терялась.
+        # P4.009: [System.IO.File]::Replace вместо Move-Item -Force — атомарная
+        # замена существующего файла; при первом создании (файла ещё нет) —
+        # fallback на Move-Item. Резервная копия $backup нужна, потому что
+        # Windows PowerShell 5.1 не передаёт $null в строковый аргумент Replace;
+        # после успешной замены она удаляется. ui.py может держать state.tsv
+        # открытым на чтение без FILE_SHARE_DELETE: повторяем до 10 попыток
+        # по 150 мс при sharing violation.
         $attempt = 0
         while ($true) {
             $attempt++
             try {
-                Move-Item -LiteralPath $tmp -Destination $Path -Force
+                if ([System.IO.File]::Exists($Path)) {
+                    [System.IO.File]::Replace($tmp, $Path, $backup)
+                } else {
+                    Move-Item -LiteralPath $tmp -Destination $Path -Force
+                }
                 break
             } catch {
                 if ($attempt -ge 10) { throw }
@@ -174,6 +187,9 @@ function Write-State {
     } finally {
         if (Test-Path -LiteralPath $tmp) {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -269,8 +285,26 @@ function Test-StableFile {
     }
 }
 
+function Remove-OldLogs {
+    # P4.015: после записи нового лога удаляем самые старые *.log сверх
+    # лимита. MaxFiles <= 0 отключает ротацию. Ошибки удаления не валят прогон.
+    param([string]$Dir, [int]$MaxFiles)
+    if ($MaxFiles -le 0) { return }
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+    $files = @(Get-ChildItem -LiteralPath $Dir -File -Filter '*.log' -ErrorAction SilentlyContinue |
+        Sort-Object @{ Expression = { $_.LastWriteTimeUtc } }, @{ Expression = { $_.Name } })
+    $excess = $files.Count - $MaxFiles
+    for ($i = 0; $i -lt $excess; $i++) {
+        try {
+            Remove-Item -LiteralPath $files[$i].FullName -Force -ErrorAction Stop
+        } catch { }
+    }
+}
+
 function Resolve-Opencode {
-    $c = Get-Command -Name 'opencode' -ErrorAction SilentlyContinue | Select-Object -First 1
+    # P4.010: только исполняемый файл (.exe/.cmd/...), не функция/алиас:
+    # у FunctionInfo/AliasInfo свойство Source пустое и команда не запустится.
+    $c = Get-Command -Name 'opencode' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($c) { return $c.Source }
     $candidate = Join-Path $env:LOCALAPPDATA 'Programs\ai.opencode.desktop\opencode-cli.exe'
     if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
@@ -339,6 +373,7 @@ if ($SyncOnly) {
             $dupRow.google_prompt_file = $doneRow.google_prompt_file
             $dupRow.log = $doneRow.log
             [void]$rows.Add($dupRow)
+            Write-State $statePath $rows
             [void](Move-ToDir $f.FullName $doneDir)
             continue
         }
@@ -384,8 +419,9 @@ function Invoke-InboxFile {
         $dupRow.google_prompt_file = $doneRow.google_prompt_file
         $dupRow.log = $doneRow.log
         [void]$rows.Add($dupRow)
-        [void](Move-ToDir $f.FullName $doneDir)
+        # P4.009: состояние фиксируется до переноса файла в done\.
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $doneDir)
         return
     }
 
@@ -406,14 +442,15 @@ function Invoke-InboxFile {
     if ($null -eq $promptText) {
         $raw = "Не найден системный промт: $promptPath"
         Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$raw`r`n")
+        Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
         $row.status = 'ошибка(2)'
         $row.updated_at = Get-Timestamp
         $row.verdict_short = ''
         $row.verdict_file = ''
         $row.google_prompt_file = ''
         $row.log = Get-RelativeToRoot $rootFull $logPath
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -421,14 +458,15 @@ function Invoke-InboxFile {
     if (-not $exe) {
         $raw = "Не найден CLI opencode (ни в PATH, ни в $env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-cli.exe)"
         Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$raw`r`n")
+        Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
         $row.status = 'ошибка(127)'
         $row.updated_at = Get-Timestamp
         $row.verdict_short = ''
         $row.verdict_file = ''
         $row.google_prompt_file = ''
         $row.log = Get-RelativeToRoot $rootFull $logPath
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -462,6 +500,7 @@ function Invoke-InboxFile {
     }
 
     Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $started`r`nagent: $Agent`r`nmodel: $Model`r`ninput_mode: $inputMode`r`nexit_code: $code`r`n--- output ---`r`n$raw`r`n")
+    Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
 
     $row.log = Get-RelativeToRoot $rootFull $logPath
     $row.updated_at = Get-Timestamp
@@ -471,8 +510,8 @@ function Invoke-InboxFile {
 
     if ($code -ne 0) {
         $row.status = "ошибка($code)"
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -481,8 +520,8 @@ function Invoke-InboxFile {
     $match = [regex]::Match($clean, $pattern)
     if (-not $match.Success) {
         $row.status = 'НЕТ_МАРКЕРОВ'
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -509,8 +548,9 @@ function Invoke-InboxFile {
 
     $row.status = 'скормил'
     $row.updated_at = Get-Timestamp
-    [void](Move-ToDir $f.FullName $doneDir)
+    # P4.009: сначала фиксируем успех в state.tsv, затем переносим вход в done\.
     Write-State $statePath $rows
+    [void](Move-ToDir $f.FullName $doneDir)
 }
 
 foreach ($f in $inboxFiles) {
@@ -525,6 +565,7 @@ foreach ($f in $inboxFiles) {
             $failStamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
             $failLog = Get-UniqueFilePath $logsDir ($failStamp + '__' + $failBase) '.log'
             Write-Utf8File $failLog ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$failMsg`r`n")
+            Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
             $failSha = $null
             try { $failSha = Get-Sha256 $f.FullName } catch { $failSha = $null }
             $failRow = $null

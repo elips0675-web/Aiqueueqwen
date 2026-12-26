@@ -1427,6 +1427,10 @@ DIALOG_OLDER_LINE_CHARS = 240
 # Лог каждого хода (P4.029). Вне ROOT, чтобы сценарий «диалог не создаёт
 # файлы в корне» оставался верным; каталог задаётся DIALOG_LOG_DIR.
 DIALOG_LOG_DIR_ENV = "DIALOG_LOG_DIR"
+# P4.015: лимит количества *.log в каталоге логов диалога; старые сверх
+# лимита удаляются после записи нового лога. 0 отключает ротацию.
+DIALOG_LOG_MAX_FILES_ENV = "DIALOG_LOG_MAX_FILES"
+DIALOG_LOG_MAX_FILES = 200
 
 DIALOG = {
     "running": False,
@@ -1466,6 +1470,35 @@ def dialog_log_dir() -> Path:
     return Path(tempfile.gettempdir()) / "ai-queue-dialog-logs"
 
 
+def dialog_log_max_files() -> int:
+    """Лимит файлов в каталоге логов диалога (P4.015)."""
+    raw = (os.environ.get(DIALOG_LOG_MAX_FILES_ENV) or "").strip()
+    if not raw:
+        return DIALOG_LOG_MAX_FILES
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DIALOG_LOG_MAX_FILES
+
+
+def prune_dialog_logs(log_dir: Path, max_files: int) -> None:
+    """Оставить в log_dir не больше max_files *.log, удаляя самые старые."""
+    if max_files <= 0:
+        return
+    try:
+        files = sorted(
+            (p for p in log_dir.glob("*.log") if p.is_file()),
+            key=lambda p: (p.stat().st_mtime, p.name),
+        )
+    except OSError:
+        return
+    for old in files[:-max_files]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
 def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
                      prompt, stdout, stderr, error) -> str:
     """Лог одного хода (P4.029). Ошибка записи не должна ломать сам ход."""
@@ -1489,6 +1522,7 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
             f"--- stderr ---\n{stderr}\n"
         )
         atomic_write(path, content)
+        prune_dialog_logs(log_dir, dialog_log_max_files())
         return str(path)
     except Exception:
         # Логирование — побочный эффект: его сбой не должен ронять диалог.

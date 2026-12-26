@@ -27,9 +27,13 @@
 P4.024, P4.030, P3.013 (FIFO-очередь фоновых задач вместо 409), затем волна 1 —
 P4.001–P4.004 (per-file `try/catch` и `ошибка(1)` в `feed.ps1`, пропуск пустых и
 меняющихся файлов `Test-StableFile`, маркеры только с начала строки и снятие
-лишь внешней обёртки кода, `QUOTE_NONE` в `read_state`), в бэклог добавлены
+лишь внешней обёртки кода, `QUOTE_NONE` в `read_state`), волна 2 — P4.009,
+P4.010, P4.011, P4.015 (атомарная замена `state.tsv` через
+`[System.IO.File]::Replace` и запись статуса до переноса файла,
+`Resolve-Opencode` только `Application`, ротация `logs\` и логов диалога по
+лимиту, новые сценарии `test-feed.ps1`), в бэклог добавлены
 P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные английские системные
-промты по `9.txt`), шапка дополнена планом закрытия оставшихся 27 пунктов
+промты по `9.txt`), шапка дополнена планом закрытия оставшихся пунктов
 сквозными волнами 1–6 с гейтом `check.cmd` после каждой (по `10.txt`).
 Главное новое — диалог «Режим ИИ
 Google ↔ deepseek ↔ mimo»:
@@ -39,8 +43,9 @@ Google ↔ deepseek ↔ mimo»:
 промт пишется во временный `.prompt` в `%TEMP%` и удаляется в `finally`.
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
-Открытые пункты: P4.005–P4.036 без P4.023/P4.024/P4.026/P4.029/P4.030
-(закрыты P3.001–P3.013 и P4.001–P4.004) — всего `открыто / закрыто: 27 / 43`.
+Открытые пункты: P4.005–P4.036 без P4.009/P4.010/P4.011/P4.015/P4.023/P4.024/P4.026/P4.029/P4.030
+(закрыты P3.001–P3.013, P4.001–P4.004, P4.009–P4.011, P4.015) — всего
+`открыто / закрыто: 23 / 47`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -48,8 +53,8 @@ D:\ai-queue на момент среза 25.12.2026 — в эту копию run
 `feed.lock` — пустой файл (остаётся после запуска `feed.ps1`). На момент
 среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
 (`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
-соответственно 27 / 43 и 47 записей (AQ-001–AQ-007, P1.001–P1.014,
-P2.001–P2.004, P3.001–P3.013, P4.001–P4.004,
+соответственно 23 / 47 и 51 записей (AQ-001–AQ-007, P1.001–P1.014,
+P2.001–P2.004, P3.001–P3.013, P4.001–P4.004, P4.009–P4.011, P4.015,
 P4.023/P4.024/P4.026/P4.029/P4.030).
 
 ## 1. Назначение
@@ -84,7 +89,7 @@ P4.023/P4.024/P4.026/P4.029/P4.030).
 
 | Файл | Роль |
 |---|---|
-| `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, retry `Move-Item` по `state.tsv` |
+| `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, `[System.IO.File]::Replace` и retry `state.tsv`, `-LogMaxFiles` |
 | `test-feed.ps1` | Автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM), без LLM |
 | `test-ui.py` | HTTP-проверки `ui.py` без LLM: временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; stdlib |
 | `check.cmd` | Единая команда проверки: `test-feed.ps1` + `py_compile` + `test-ui.py` + снимок `--check` |
@@ -94,7 +99,7 @@ P4.023/P4.024/P4.026/P4.029/P4.030).
 | `start-ui.cmd` | Запуск `ui.py` из `D:\ai-queue` |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google, `--run` — запустить и дождаться `feed.ps1`), `chat` (итог раунда, анализ модели, копирование промта/вердикта); буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.005–P4.036 без P4.023/P4.024/P4.026/P4.029/P4.030) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас P4.005–P4.036 без P4.009/P4.010/P4.011/P4.015/P4.023/P4.024/P4.026/P4.029/P4.030) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -125,7 +130,8 @@ Runtime-папки `inbox\`, `done\`, `failed\`, `verdicts\`, `prompts\`, `logs\
 Параметры: `-Root` (по умолчанию `D:\ai-queue`), `-SyncOnly`, `-OnlyFile`
 (имя `.txt` в `inbox\`, иначе обрабатываются все), `-Agent`
 (`queue-readonly`), `-Model` (`opencode/deepseek-v4.1-flash-free`),
-`-LockWaitSeconds` (по умолчанию 30).
+`-LockWaitSeconds` (по умолчанию 30), `-StateMaxRows` (500),
+`-LogMaxFiles` (200; 0 или меньше отключает ротацию `logs\`).
 
 1. Разрешает `$Root` и берёт межпроцессную блокировку `feed.lock`
    (`FileMode.OpenOrCreate`, `FileShare.None`; ждёт до `-LockWaitSeconds`,
@@ -141,27 +147,32 @@ Runtime-папки `inbox\`, `done\`, `failed\`, `verdicts\`, `prompts\`, `logs\
    файла считает SHA-256; если в
    `state.tsv` уже есть строка с тем же хешем и статусом `скормил`, добавляет
    строку-ссылку (`status=скормил`, те же `verdict_short`, `verdict_file`,
-   `google_prompt_file`, `log`) и переносит файл в `done\`; иначе при
-   отсутствии строки с этим хешем добавляет строку
+   `google_prompt_file`, `log`), сохраняет состояние и переносит файл в `done\`;
+   иначе при отсутствии строки с этим хешем добавляет строку
    со статусом `не скормил`, а у существующей строки обновляет `file` и
    `updated_at`. LLM не вызывается. `state.tsv` переписывается целиком через
    временный файл `state.tsv.<PID>.tmp` (`WriteAllLines` UTF-8 без BOM), затем
-   `Move-Item -Force` с повтором до 10 попыток по 150 мс при sharing violation
-   (читатель `ui.py` может держать файл открытым без `FILE_SHARE_DELETE`);
-   временный файл удаляется в `finally` при сбое.
+   атомарная замена `[System.IO.File]::Replace` (резервный
+   `state.tsv.<PID>.bak` удаляется; при первом создании файла — fallback
+   `Move-Item -Force`) с повтором до 10 попыток по 150 мс при sharing
+   violation (читатель `ui.py` может держать файл открытым без
+   `FILE_SHARE_DELETE`); временные `.tmp`/`.bak` удаляются в `finally`.
 4. Полный прогон: перебирает `inbox\*.txt` по имени (с `-OnlyFile` — только
    совпавшее имя). В главном цикле для каждого файла `Test-StableFile`
    (пустой/меняющийся пропускается), затем тело вынесено в `Invoke-InboxFile`
    под per-file `try/catch`: при сбое одного файла (залочка, отказ ФС)
    пишется лог с `Сбой обработки файла`, строка получает статус `ошибка(1)`,
    делается попытка переноса в `failed\`, а остальные файлы продолжают
-   обрабатываться. Дубликат с известным `скормил` получает строку-ссылку и
-   переносится в `done\` без вызова LLM. Для остальных берёт строку
-   по хешу (обновляя `file`/`updated_at`) или создаёт `не скормил` и сразу
-   сохраняет `state.tsv`.
+   обрабатываться. Дубликат с известным `скормил` получает строку-ссылку,
+   сохраняет `state.tsv` и переносится в `done\` без вызова LLM. Для остальных
+   берёт строку по хешу (обновляя `file`/`updated_at`) или создаёт `не скормил`
+   и сразу сохраняет `state.tsv`. Статус (`скормил`, `ошибка(2)`,
+   `ошибка(127)`, `ошибка(<код>)`, `НЕТ_МАРКЕРОВ`) фиксируется в `state.tsv`
+   до переноса входного файла в `done\` или `failed\`.
 5. Проверяет наличие `agent-prompt.txt`: нет — статус `ошибка(2)`, лог с
    текстом ошибки, файл в `failed\`.
-6. Ищет CLI: `Get-Command opencode`, затем
+6. Ищет CLI: `Get-Command opencode -CommandType Application` (функция/алиас с
+   именем `opencode` игнорируются — у них пустой `.Source`), затем
    `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`; не нашёл —
    статус `ошибка(127)`, файл в `failed\`.
 7. Собирает `$fileHeader = agent-prompt.txt.TrimEnd() + "\n\n=== ВХОДНОЙ ФАЙЛ:
@@ -187,8 +198,11 @@ Runtime-папки `inbox\`, `done\`, `failed\`, `verdicts\`, `prompts\`, `logs\
     файл в `failed\`.
     `verdict_short` — первая непустая строка вердикта. Пишет verdict-файл,
     затем google-промт (если блок не пустой, не `-` и не `->`), ставит статус
-    `скормил`, переносит вход в `done\`, сохраняет `state.tsv`.
+    `скормил`, сохраняет `state.tsv`, затем переносит вход в `done\`.
 11. Коллизии имён в выходных и целевых папках разводятся суффиксами `_2`, `_3`, …
+12. После записи каждого лога в `logs\` `Remove-OldLogs` удаляет самые старые
+    `*.log` сверх `-LogMaxFiles` (по умолчанию 200; 0 или меньше — без
+    ротации); ошибки удаления прогон не роняют.
 
 Возможные статусы в `state.tsv`: `не скормил`, `скормил`, `ошибка(2)`,
 `ошибка(127)`, `ошибка(<N>)`, `ошибка(1)` (сбой обработки одного файла в
@@ -210,13 +224,17 @@ file` — вход всегда через `--file`); дубликат по SHA-
 (чужой файл в `inbox\` остаётся и в `state.tsv` не попадает), дубль в другом
 раунде наследует `verdict_file`/`google_prompt_file`/`log` без вызова LLM;
 повтор после ошибки (`ошибка(1)`) обновляет `file` и `updated_at`; занятый
-`feed.lock` даёт exit 75; `Write-State` повторяет `Move-Item`, пока читатель
-держит `state.tsv` открытым (exit 0 после освобождения); временные
-`state.tsv.<PID>.tmp` не остаются; пустой файл (0 байт) пропускается и в
-`-SyncOnly`, и в полном прогоне (без строки в `state.tsv` и вызова LLM);
+`feed.lock` даёт exit 75; `Write-State` повторяет `Move-Item`/Replace, пока
+читатель держит `state.tsv` открытым (exit 0 после освобождения); временные
+`state.tsv.<PID>.tmp` и `.bak` не остаются; пустой файл (0 байт) пропускается
+и в `-SyncOnly`, и в полном прогоне (без строки в `state.tsv` и вызова LLM);
 цитата трёх маркеров одной строкой и внутренний блок ```python не ломают
 разбор; залоченный файл даёт `ошибка(1)` и лог с `Сбой обработки файла`,
-остаётся в `inbox\`, а соседний файл обрабатывается (exit 0).
+остаётся в `inbox\`, а соседний файл обрабатывается (exit 0); `НЕТ_МАРКЕРОВ`;
+`ошибка(2)` без `agent-prompt.txt`; `ошибка(127)` без CLI (и функция
+`opencode` не подменяет CLI); коллизия имён `_2` для вердикта, промта и
+`done\`; файл с UTF-8 BOM; `-OnlyFile` несуществующего имени; ротация `logs\`
+по `-LogMaxFiles` (старые `*.log` сверх лимита удаляются).
 
 `test-ui.py` (stdlib, без LLM) проверяет `ui.py` по HTTP на временном
 `AI_QUEUE_ROOT` с подменным `opencode.cmd` и реальным `feed.ps1`: экраны,
@@ -227,8 +245,9 @@ file` — вход всегда через `--file`); дубликат по SHA-
 суффиксу, убийство дерева процессов при таймауте `run_feed` (подменный
 медленный скрипт, дочерний ping не переживает таймаут), `node --check` JS
 обоих экранов, непарная `"` в начале `verdict_short` не склеивает строки
-`state.tsv` (`QUOTE_NONE` в `read_state`), отсутствие `*.tmp`. `check.cmd`
-объединяет всё в одну команду.
+`state.tsv` (`QUOTE_NONE` в `read_state`), ротация логов диалога по
+`DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`. `check.cmd` объединяет всё в одну
+команду.
 
 ## 5. `ui.py` — локальный веб-интерфейс
 
@@ -353,7 +372,9 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   `agent`, `model`, `duration_s`, `exit_code`, `error` и секции
   `--- prompt ---` / `--- output ---` / `--- stderr ---`; запись в `finally`
   при любом исходе, при таймауте — `exit_code: timeout` и частичный вывод
-  (P4.029). История в промте ограничена: последние 4 хода целиком (потолок
+  (P4.029). Каталог логов ротируется по `DIALOG_LOG_MAX_FILES` (по умолчанию
+  200, 0 отключает): после записи нового лога самые старые `*.log` сверх
+  лимита удаляются (P4.015). История в промте ограничена: последние 4 хода целиком (потолок
   4000 симв., дальше `…[обрезано]`), более ранние — блок
   `Краткая сводка ранних ходов:` по одной строке на ход (P4.026). Роли — `DIALOG_ROLES` (P4.023): google —
   канал документации и фактов, deepseek — исполнитель, mimo — ревьюер без
@@ -580,9 +601,10 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 `--file` (P3.004 проверялся подменным CLI; поведение `--file` подтверждено
 ранее живыми P1.002/P1.003).
 
-Проверено 26.12.2026 (журнал P4.004, P4.003, P4.002, P4.001, P3.013, AQ-007,
-P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **160 проверок**, включая сценарий 12б (непарная `"` в начале
+Проверено 26.12.2026 (журнал P4.015, P4.011, P4.010, P4.009, P4.004, P4.003,
+P4.002, P4.001, P3.013, AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011,
+P3.012): `test-ui.py` —
+exit 0, **164 проверки**, включая сценарий 12б (непарная `"` в начале
 `verdict_short` в `state.tsv` → `/api/state` возвращает обе строки, а не одну
 склеенную), сценарий 6 (FIFO-очередь: второй запуск
 встаёт в очередь со следующим `job_id`, `queued ≥ 1`, при `MAX_JOB_QUEUE = 1`
@@ -596,18 +618,23 @@ exit 0, **160 проверок**, включая сценарий 12б (непа
 `ai-queue-dialog-*.prompt` в `%TEMP%` не осталось; сценарий 20в: лог хода в
 `DIALOG_LOG_DIR` со всеми секциями и промтом, `exit_code: timeout` в логе
 таймаута, каталог логов вне корня, история из 6 ходов свёрнута в сводку +
-полные ходы 3–6 с `…[обрезано]`) и сценарий 20г (`round.py sync` с
+полные ходы 3–6 с `…[обрезано]`), сценарий 20в2 (ротация логов диалога по
+`DIALOG_LOG_MAX_FILES`: самый старый `*.log` удалён, старый-второй и новый
+остались) и сценарий 20г (`round.py sync` с
 `--json`: консольный прогон `feed.ps1` не создаёт вердикт сам по себе,
 после `sync` он разложен в `Вердикт opencode\1\` вместе с логом);
 `test-feed.ps1` — exit 0, включая сценарии 7в/7г (ротация
 `state.tsv` → `state-archive.tsv` при `-StateMaxRows 2`, в архиве самая
 ранняя строка, второй дубль уходит в `done\` через ветку `$archiveRows` с
 унаследованным вердиктом и без вызова LLM, вытесненная строка не
-возвращается в актив) и 7д/7е/7ж (пустой файл пропускается в `-SyncOnly` и
+возвращается в актив), 7д/7е/7ж (пустой файл пропускается в `-SyncOnly` и
 полном прогоне; цитата трёх маркеров одной строкой и внутренний ```python
 сохраняются в вердикте, цитата в него не попадает; залоченный `locked.txt`
 → `ошибка(1)` + лог `Сбой обработки файла`, файл остаётся в `inbox\`,
-соседний `normal.txt` обработан); `node --check` JS — exit 0;
+соседний `normal.txt` обработан), 9а–9ж (`НЕТ_МАРКЕРОВ`; `ошибка(2)` без
+`agent-prompt.txt`; `ошибка(127)` без CLI и при функции `opencode`;
+коллизия имён `_2`; UTF-8 BOM; `-OnlyFile` несуществующего имени) и 10
+(ротация `logs\` по `-LogMaxFiles 2`); `node --check` JS — exit 0;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
 Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
 проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
@@ -715,18 +742,18 @@ CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`.
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 26040 | 291 | нет | `f4822e1cd3e46d6204495d93017334debe42978c1a40c079475dc51da46c2d67` |
+| `README.md` | 27510 | 303 | нет | `918398d29f280dedc70693abefb33c41db21d242c746466b2b2e704988810fe3` |
 | `agent-prompt.txt` | 4022 | 31 | нет | `9ee04bdaa1c5825cab507e52326873ef6a59bd934c06ae0af3e5534cc53acda4` |
-| `feed.ps1` | 23180 | 561 | да | `523602d4e572aa0a5c6e05cc365a1fdcf47880e3f593f8f38033c48728b4af2f` |
-| `test-feed.ps1` | 25600 | 390 | да | `5c73e2241c5b9db248f2e07d2c2d507ffb9a34e89f822eb43fe7a3bb0860e24f` |
-| `test-ui.py` | 43501 | 712 | нет | `3dcf5ddcb49ff65f93e4dcf27bcb1ba072659e1ddc15e500ce7abb178feafc57` |
+| `feed.ps1` | 25639 | 602 | да | `56169b0a02edb9da4f87247fee48c4e752ac595993659827895c75a165da0c73` |
+| `test-feed.ps1` | 38773 | 547 | да | `1bca41b81e5ac46f76f96e6313d3f0fef5e20627405cdab9dab017dd1d888b41` |
+| `test-ui.py` | 45578 | 747 | нет | `c8b53a9c1a31543ac5fd4dc0aec7ef63ae6026173424cf079fe2b0ee876aa9f2` |
 | `opencode.jsonc` | 2817 | 54 | нет | `e2e42ec540c7ac800b1254f1d075b71e58b5f4534bfea8a512765f8a5ddb058f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 109363 | 2633 | нет | `26d23f9935ec538abbf0c58b3fdfcb1fafcbc7409460dfc002cb50f83c456754` |
+| `ui.py` | 110605 | 2667 | нет | `d6f72316d2c07f5a5dec48d195b5521e75fed839ca338bf8e88b61f8d43f6f37` |
 | `round.py` | 13381 | 346 | нет | `936702dddb21b5894a70d1c36e74959a9b00715b7dd3e06a5b86287c3feb9d9f` |
-| `Что доделать.txt` | 16951 | 57 | нет | `1114d945a698612992a6325d997f70a38b483009a3e4319163e4c28a7e7cd7b3` |
-| `Что сделано.txt` | 47083 | 52 | нет | `e76cc02f108046d3b9a7c6ff545c28e28d9d0c33c16b7fdc5c940e49128ddee6` |
+| `Что доделать.txt` | 15258 | 53 | нет | `8b0d3e577a0639048c8d46a8034e1c3ab126c977b1f2ce8a87620698b87ccd61` |
+| `Что сделано.txt` | 49823 | 56 | нет | `91b83faf610ac730319143174255260f079c39abf436eae41cf3ffb10656812a` |
 
 ## Служебные файлы
 
@@ -789,7 +816,8 @@ param(
     [string]$Agent = 'queue-readonly',
     [string]$Model = 'opencode/deepseek-v4.1-flash-free',
     [int]$LockWaitSeconds = 30,
-    [int]$StateMaxRows = 500
+    [int]$StateMaxRows = 500,
+    [int]$LogMaxFiles = 200
 )
 
 $ErrorActionPreference = 'Stop'
@@ -938,16 +966,28 @@ function Write-State {
         $lines.Add(($cells -join "`t"))
     }
     $tmp = "$Path.$PID.tmp"
+    $backup = "$Path.$PID.bak"
     try {
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }
         [System.IO.File]::WriteAllLines($tmp, $lines.ToArray(), $utf8NoBom)
-        # ui.py может держать state.tsv открытым на чтение без FILE_SHARE_DELETE:
-        # Move-Item тогда падает с sharing violation. Повторяем, иначе прогон
-        # обрывался бы уже после переноса файла в done\ и строка терялась.
+        # P4.009: [System.IO.File]::Replace вместо Move-Item -Force — атомарная
+        # замена существующего файла; при первом создании (файла ещё нет) —
+        # fallback на Move-Item. Резервная копия $backup нужна, потому что
+        # Windows PowerShell 5.1 не передаёт $null в строковый аргумент Replace;
+        # после успешной замены она удаляется. ui.py может держать state.tsv
+        # открытым на чтение без FILE_SHARE_DELETE: повторяем до 10 попыток
+        # по 150 мс при sharing violation.
         $attempt = 0
         while ($true) {
             $attempt++
             try {
-                Move-Item -LiteralPath $tmp -Destination $Path -Force
+                if ([System.IO.File]::Exists($Path)) {
+                    [System.IO.File]::Replace($tmp, $Path, $backup)
+                } else {
+                    Move-Item -LiteralPath $tmp -Destination $Path -Force
+                }
                 break
             } catch {
                 if ($attempt -ge 10) { throw }
@@ -957,6 +997,9 @@ function Write-State {
     } finally {
         if (Test-Path -LiteralPath $tmp) {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -1052,8 +1095,26 @@ function Test-StableFile {
     }
 }
 
+function Remove-OldLogs {
+    # P4.015: после записи нового лога удаляем самые старые *.log сверх
+    # лимита. MaxFiles <= 0 отключает ротацию. Ошибки удаления не валят прогон.
+    param([string]$Dir, [int]$MaxFiles)
+    if ($MaxFiles -le 0) { return }
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+    $files = @(Get-ChildItem -LiteralPath $Dir -File -Filter '*.log' -ErrorAction SilentlyContinue |
+        Sort-Object @{ Expression = { $_.LastWriteTimeUtc } }, @{ Expression = { $_.Name } })
+    $excess = $files.Count - $MaxFiles
+    for ($i = 0; $i -lt $excess; $i++) {
+        try {
+            Remove-Item -LiteralPath $files[$i].FullName -Force -ErrorAction Stop
+        } catch { }
+    }
+}
+
 function Resolve-Opencode {
-    $c = Get-Command -Name 'opencode' -ErrorAction SilentlyContinue | Select-Object -First 1
+    # P4.010: только исполняемый файл (.exe/.cmd/...), не функция/алиас:
+    # у FunctionInfo/AliasInfo свойство Source пустое и команда не запустится.
+    $c = Get-Command -Name 'opencode' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($c) { return $c.Source }
     $candidate = Join-Path $env:LOCALAPPDATA 'Programs\ai.opencode.desktop\opencode-cli.exe'
     if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
@@ -1122,6 +1183,7 @@ if ($SyncOnly) {
             $dupRow.google_prompt_file = $doneRow.google_prompt_file
             $dupRow.log = $doneRow.log
             [void]$rows.Add($dupRow)
+            Write-State $statePath $rows
             [void](Move-ToDir $f.FullName $doneDir)
             continue
         }
@@ -1167,8 +1229,9 @@ function Invoke-InboxFile {
         $dupRow.google_prompt_file = $doneRow.google_prompt_file
         $dupRow.log = $doneRow.log
         [void]$rows.Add($dupRow)
-        [void](Move-ToDir $f.FullName $doneDir)
+        # P4.009: состояние фиксируется до переноса файла в done\.
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $doneDir)
         return
     }
 
@@ -1189,14 +1252,15 @@ function Invoke-InboxFile {
     if ($null -eq $promptText) {
         $raw = "Не найден системный промт: $promptPath"
         Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$raw`r`n")
+        Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
         $row.status = 'ошибка(2)'
         $row.updated_at = Get-Timestamp
         $row.verdict_short = ''
         $row.verdict_file = ''
         $row.google_prompt_file = ''
         $row.log = Get-RelativeToRoot $rootFull $logPath
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -1204,14 +1268,15 @@ function Invoke-InboxFile {
     if (-not $exe) {
         $raw = "Не найден CLI opencode (ни в PATH, ни в $env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-cli.exe)"
         Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$raw`r`n")
+        Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
         $row.status = 'ошибка(127)'
         $row.updated_at = Get-Timestamp
         $row.verdict_short = ''
         $row.verdict_file = ''
         $row.google_prompt_file = ''
         $row.log = Get-RelativeToRoot $rootFull $logPath
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -1245,6 +1310,7 @@ function Invoke-InboxFile {
     }
 
     Write-Utf8File $logPath ("file: $($f.Name)`r`nstarted: $started`r`nagent: $Agent`r`nmodel: $Model`r`ninput_mode: $inputMode`r`nexit_code: $code`r`n--- output ---`r`n$raw`r`n")
+    Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
 
     $row.log = Get-RelativeToRoot $rootFull $logPath
     $row.updated_at = Get-Timestamp
@@ -1254,8 +1320,8 @@ function Invoke-InboxFile {
 
     if ($code -ne 0) {
         $row.status = "ошибка($code)"
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -1264,8 +1330,8 @@ function Invoke-InboxFile {
     $match = [regex]::Match($clean, $pattern)
     if (-not $match.Success) {
         $row.status = 'НЕТ_МАРКЕРОВ'
-        [void](Move-ToDir $f.FullName $failedDir)
         Write-State $statePath $rows
+        [void](Move-ToDir $f.FullName $failedDir)
         return
     }
 
@@ -1292,8 +1358,9 @@ function Invoke-InboxFile {
 
     $row.status = 'скормил'
     $row.updated_at = Get-Timestamp
-    [void](Move-ToDir $f.FullName $doneDir)
+    # P4.009: сначала фиксируем успех в state.tsv, затем переносим вход в done\.
     Write-State $statePath $rows
+    [void](Move-ToDir $f.FullName $doneDir)
 }
 
 foreach ($f in $inboxFiles) {
@@ -1308,6 +1375,7 @@ foreach ($f in $inboxFiles) {
             $failStamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
             $failLog = Get-UniqueFilePath $logsDir ($failStamp + '__' + $failBase) '.log'
             Write-Utf8File $failLog ("file: $($f.Name)`r`nstarted: $(Get-Timestamp)`r`n--- error ---`r`n$failMsg`r`n")
+            Remove-OldLogs -Dir $logsDir -MaxFiles $LogMaxFiles
             $failSha = $null
             try { $failSha = Get-Sha256 $f.FullName } catch { $failSha = $null }
             $failRow = $null
@@ -1386,6 +1454,7 @@ if ($parseErrors -and $parseErrors.Count -gt 0) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ai-queue-test-" + [guid]::NewGuid().ToString('N'))
 $fakeBin = Join-Path $tmpRoot 'bin'
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $oldPath = $env:PATH
 $oldMode = $env:FAKE_OPENCODE_MODE
 $script:lockStream = $null
@@ -1396,7 +1465,7 @@ function Invoke-Feed {
     $oldEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & powershell @all 2>&1 | Out-String
+        $output = & $psExe @all 2>&1 | Out-String
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $oldEap
@@ -1443,6 +1512,10 @@ if "%FAKE_OPENCODE_MODE%"=="prompt-inner" (
   echo -
   echo ===END===
   echo ```
+  exit /b 0
+)
+if "%FAKE_OPENCODE_MODE%"=="nomarkers" (
+  echo no markers here
   exit /b 0
 )
 echo ```text
@@ -1604,7 +1677,7 @@ try {
     try {
         [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\locked-state.txt'), "Текст при занятом state.tsv`n", $utf8NoBom)
         $feedArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $feedPath, '-Root', $tmpRoot, '-SyncOnly')
-        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $feedArgs -PassThru -WindowStyle Hidden
+        $proc = Start-Process -FilePath $psExe -ArgumentList $feedArgs -PassThru -WindowStyle Hidden
         Start-Sleep -Milliseconds 700
         $holder.Dispose()
         $holder = $null
@@ -1717,8 +1790,160 @@ try {
     Assert-True ($null -ne $normalRow -and $normalRow.status -eq 'скормил') "нормальный файл должен обработаться после сбоя залоченного."
     $env:FAKE_OPENCODE_MODE = ''
 
-    # 8. Временные файлы state.tsv.<PID>.tmp не остаются
-    $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -Filter 'state.tsv.*.tmp' -ErrorAction SilentlyContinue)
+    # 9а. P4.011: НЕТ_МАРКЕРОВ — успешный код без маркеров
+    $env:FAKE_OPENCODE_MODE = 'nomarkers'
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\nomarkers.txt'), "Текст без маркеров`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'nomarkers.txt')
+    Assert-True ($r.Code -eq 0) ("НЕТ_МАРКЕРОВ: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $nomarkRow = $state | Where-Object { $_.file -eq 'nomarkers.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $nomarkRow -and $nomarkRow.status -eq 'НЕТ_МАРКЕРОВ') ("НЕТ_МАРКЕРОВ: статус " + $(if ($nomarkRow) { $nomarkRow.status } else { 'нет строки' }))
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\nomarkers.txt')) "НЕТ_МАРКЕРОВ: файл не перенесён в failed\."
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\nomarkers.verdict.txt'))) "НЕТ_МАРКЕРОВ: вердикт не должен создаваться."
+    Assert-True ($nomarkRow.log -match '^logs\\') "НЕТ_МАРКЕРОВ: в строке нет ссылки на лог."
+    $nomarkLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nomarkRow.log), $utf8NoBom)
+    Assert-True ($nomarkLog -match 'no markers here') "НЕТ_МАРКЕРОВ: в логе нет вывода вызова."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 9б. P4.011: ошибка(2) — нет agent-prompt.txt (LLM не вызывается)
+    $agentPromptPath = Join-Path $tmpRoot 'agent-prompt.txt'
+    $agentPromptBak = Join-Path $tmpRoot 'agent-prompt.saved'
+    [System.IO.File]::Copy($agentPromptPath, $agentPromptBak, $true)
+    Remove-Item -LiteralPath $agentPromptPath -Force
+    try {
+        $env:FAKE_OPENCODE_MODE = 'fail'
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\noprompt.txt'), "Файл без agent-prompt`n", $utf8NoBom)
+        $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'noprompt.txt')
+        Assert-True ($r.Code -eq 0) ("ошибка(2): exit=" + $r.Code + " " + $r.Output)
+    } finally {
+        if (Test-Path -LiteralPath $agentPromptBak) {
+            Move-Item -LiteralPath $agentPromptBak -Destination $agentPromptPath -Force
+        }
+        $env:FAKE_OPENCODE_MODE = ''
+    }
+    $state = Get-StateRows
+    $nopromptRow = $state | Where-Object { $_.file -eq 'noprompt.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $nopromptRow -and $nopromptRow.status -eq 'ошибка(2)') ("ошибка(2): статус " + $(if ($nopromptRow) { $nopromptRow.status } else { 'нет строки' }))
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\noprompt.txt')) "ошибка(2): файл не перенесён в failed\."
+    $nopromptLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nopromptRow.log), $utf8NoBom)
+    Assert-True ($nopromptLog -match 'Не найден системный промт') "ошибка(2): в логе нет причины."
+
+    # 9в/9г. P4.011 + P4.010: нет CLI (ошибка(127)); функция opencode не
+    # подменяет приложение — Resolve-Opencode берёт только Application.
+    $oldPath2 = $env:PATH
+    $oldLocal = $env:LOCALAPPDATA
+    $emptyLocal = Join-Path $tmpRoot 'empty-localappdata'
+    New-Item -ItemType Directory -Path $emptyLocal -Force | Out-Null
+    try {
+        $env:PATH = (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
+        $env:LOCALAPPDATA = $emptyLocal
+        $env:FAKE_OPENCODE_MODE = ''
+
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\nocli.txt'), "Файл без CLI`n", $utf8NoBom)
+        $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'nocli.txt')
+        Assert-True ($r.Code -eq 0) ("ошибка(127): exit=" + $r.Code + " " + $r.Output)
+        $state = Get-StateRows
+        $nocliRow = $state | Where-Object { $_.file -eq 'nocli.txt' } | Select-Object -First 1
+        Assert-True ($null -ne $nocliRow -and $nocliRow.status -eq 'ошибка(127)') ("ошибка(127): статус " + $(if ($nocliRow) { $nocliRow.status } else { 'нет строки' }))
+        Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\nocli.txt')) "ошибка(127): файл не перенесён в failed\."
+        $nocliLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $nocliRow.log), $utf8NoBom)
+        Assert-True ($nocliLog -match 'Не найден CLI opencode') "ошибка(127): в логе нет причины."
+
+        [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\func-opencode.txt'), "Файл с функцией opencode`n", $utf8NoBom)
+        $cmdText = "function opencode { 'fake-function' }; & '" + $feedPath + "' -Root '" + $tmpRoot + "' -OnlyFile 'func-opencode.txt'"
+        $oldEapCmd = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $out = & $psExe -NoProfile -ExecutionPolicy Bypass -Command $cmdText 2>&1 | Out-String
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $oldEapCmd
+        }
+        Assert-True ($code -eq 0) ("функция opencode: exit=" + $code + " " + $out)
+        $state = Get-StateRows
+        $funcRow = $state | Where-Object { $_.file -eq 'func-opencode.txt' } | Select-Object -First 1
+        Assert-True ($null -ne $funcRow -and $funcRow.status -eq 'ошибка(127)') ("функция opencode не отфильтрована (ожидался ошибка(127), получено " + $(if ($funcRow) { $funcRow.status } else { 'нет строки' }) + ").")
+        Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\func-opencode.txt')) "функция opencode: файл не перенесён в failed\."
+        $funcLog = [System.IO.File]::ReadAllText((Join-Path $tmpRoot $funcRow.log), $utf8NoBom)
+        Assert-True ($funcLog -match 'Не найден CLI opencode') "функция opencode: в логе нет причины."
+    } finally {
+        $env:PATH = $oldPath2
+        $env:LOCALAPPDATA = $oldLocal
+        $env:FAKE_OPENCODE_MODE = ''
+    }
+
+    # 9д. P4.011: коллизия имён — вердикт, промт и файл в done\ получают _2
+    $env:FAKE_OPENCODE_MODE = 'prompt'
+    $collisionIn = Join-Path $tmpRoot 'inbox\prompted.txt'
+    [System.IO.File]::WriteAllText($collisionIn, "Другой текст для коллизии имён`n", $utf8NoBom)
+    $collisionHash = (Get-FileHash -LiteralPath $collisionIn -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted.txt')) "коллизия: нет исходного done\prompted.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\prompted.verdict.txt')) "коллизия: нет исходного вердикта."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'prompts\prompted.google.txt')) "коллизия: нет исходного промта."
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'prompted.txt')
+    Assert-True ($r.Code -eq 0) ("коллизия _2: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $collisionRow = $state | Where-Object { $_.sha256 -eq $collisionHash } | Select-Object -First 1
+    Assert-True ($null -ne $collisionRow -and $collisionRow.status -eq 'скормил') "коллизия _2: строка не скормил."
+    Assert-True ($collisionRow.verdict_file -eq 'verdicts\prompted_2.verdict.txt') ("коллизия: verdict_file " + $collisionRow.verdict_file)
+    Assert-True ($collisionRow.google_prompt_file -eq 'prompts\prompted_2.google.txt') ("коллизия: google_prompt_file " + $collisionRow.google_prompt_file)
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'verdicts\prompted_2.verdict.txt')) "коллизия: не создан verdicts\prompted_2.verdict.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'prompts\prompted_2.google.txt')) "коллизия: не создан prompts\prompted_2.google.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted_2.txt')) "коллизия: не создан done\prompted_2.txt."
+    Assert-True (Test-Path -LiteralPath (Join-Path $tmpRoot 'done\prompted.txt')) "коллизия: перезаписан исходный done\prompted.txt."
+    $env:FAKE_OPENCODE_MODE = ''
+
+    # 9е. P4.011: файл с UTF-8 BOM обрабатывается, хеш считается по байтам с BOM
+    $bomEnc = New-Object System.Text.UTF8Encoding -ArgumentList $true
+    $bomIn = Join-Path $tmpRoot 'inbox\bom.txt'
+    [System.IO.File]::WriteAllText($bomIn, "Текст с UTF-8 BOM`n", $bomEnc)
+    $bomHash = (Get-FileHash -LiteralPath $bomIn -Algorithm SHA256).Hash.ToLowerInvariant()
+    $bomBytesIn = [System.IO.File]::ReadAllBytes($bomIn)
+    Assert-True ($bomBytesIn.Length -ge 3 -and $bomBytesIn[0] -eq 0xEF -and $bomBytesIn[1] -eq 0xBB -and $bomBytesIn[2] -eq 0xBF) "BOM: тестовый файл не начинается с BOM."
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'bom.txt')
+    Assert-True ($r.Code -eq 0) ("BOM: exit=" + $r.Code + " " + $r.Output)
+    $state = Get-StateRows
+    $bomRow = $state | Where-Object { $_.sha256 -eq $bomHash } | Select-Object -First 1
+    Assert-True ($null -ne $bomRow -and $bomRow.status -eq 'скормил' -and $bomRow.file -eq 'bom.txt') "BOM: файл не обработан по SHA-256 с BOM."
+    $bomDone = Join-Path $tmpRoot 'done\bom.txt'
+    Assert-True (Test-Path -LiteralPath $bomDone) "BOM: файл не перенесён в done\."
+    $bomBytesOut = [System.IO.File]::ReadAllBytes($bomDone)
+    Assert-True ($bomBytesOut.Length -ge 3 -and $bomBytesOut[0] -eq 0xEF -and $bomBytesOut[1] -eq 0xBB -and $bomBytesOut[2] -eq 0xBF) "BOM: байты BOM потеряны при переносе."
+
+    # 9ж. P4.011: -OnlyFile для несуществующего имени — exit 0, без изменений
+    $stateBeforeMissing = Get-StateRows
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'no-such-file.txt')
+    Assert-True ($r.Code -eq 0) ("-OnlyFile несуществующего: exit=" + $r.Code + " " + $r.Output)
+    $stateAfterMissing = Get-StateRows
+    Assert-True ($stateAfterMissing.Count -eq $stateBeforeMissing.Count) "-OnlyFile несуществующего изменил state.tsv."
+    Assert-True ($null -eq ($stateAfterMissing | Where-Object { $_.file -eq 'no-such-file.txt' })) "-OnlyFile несуществующего добавил строку."
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpRoot 'failed\no-such-file.txt'))) "-OnlyFile несуществующего создал файл в failed\."
+
+    # 10. P4.015: ротация logs\ по -LogMaxFiles — старые *.log сверх лимита
+    $logsDir = Join-Path $tmpRoot 'logs'
+    Get-ChildItem -LiteralPath $logsDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $oldLog1 = Join-Path $logsDir '2000-01-01_00-00-00__old1.log'
+    $oldLog2 = Join-Path $logsDir '2000-01-02_00-00-00__old2.log'
+    [System.IO.File]::WriteAllText($oldLog1, "old 1`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText($oldLog2, "old 2`n", $utf8NoBom)
+    (Get-Item -LiteralPath $oldLog1).LastWriteTimeUtc = [datetime]'2000-01-01 00:00:00'
+    (Get-Item -LiteralPath $oldLog2).LastWriteTimeUtc = [datetime]'2000-01-02 00:00:00'
+    $env:FAKE_OPENCODE_MODE = ''
+    [System.IO.File]::WriteAllText((Join-Path $tmpRoot 'inbox\rot.txt'), "Текст для ротации логов`n", $utf8NoBom)
+    $r = Invoke-Feed -FeedArgs @('-OnlyFile', 'rot.txt', '-LogMaxFiles', '2')
+    Assert-True ($r.Code -eq 0) ("ротация logs: exit=" + $r.Code + " " + $r.Output)
+    $logsAfter = @(Get-ChildItem -LiteralPath $logsDir -File -Filter '*.log')
+    Assert-True ($logsAfter.Count -eq 2) ("ротация logs: ожидалось 2 файла, осталось " + $logsAfter.Count)
+    Assert-True (-not (Test-Path -LiteralPath $oldLog1)) "ротация logs: самый старый old1 не удалён."
+    Assert-True (Test-Path -LiteralPath $oldLog2) "ротация logs: old2 удалён раньше времени."
+    $rotLog = $logsAfter | Where-Object { $_.Name -match '__rot\.log$' } | Select-Object -First 1
+    Assert-True ($null -ne $rotLog) "ротация logs: лог rot.txt не найден среди оставшихся."
+    $state = Get-StateRows
+    $rotRow = $state | Where-Object { $_.file -eq 'rot.txt' } | Select-Object -First 1
+    Assert-True ($null -ne $rotRow -and $rotRow.status -eq 'скормил' -and $rotRow.log -eq ('logs\' + $rotLog.Name)) ("ротация logs: строка rot.txt не ссылается на оставшийся лог: " + $(if ($rotRow) { $rotRow.log } else { 'нет строки' }))
+
+    # 11. Временные файлы state.tsv.<PID>.tmp и .bak не остаются
+    $tmpStateFiles = @(Get-ChildItem -LiteralPath $tmpRoot -File | Where-Object { $_.Name -match '^state\.tsv\.\d+\.(tmp|bak)$' })
     Assert-True ($tmpStateFiles.Count -eq 0) ("остались временные файлы state: " + ($tmpStateFiles.Name -join ', '))
 
     Write-Output "OK: test-feed.ps1 прошёл все проверки."
@@ -3183,6 +3408,10 @@ DIALOG_OLDER_LINE_CHARS = 240
 # Лог каждого хода (P4.029). Вне ROOT, чтобы сценарий «диалог не создаёт
 # файлы в корне» оставался верным; каталог задаётся DIALOG_LOG_DIR.
 DIALOG_LOG_DIR_ENV = "DIALOG_LOG_DIR"
+# P4.015: лимит количества *.log в каталоге логов диалога; старые сверх
+# лимита удаляются после записи нового лога. 0 отключает ротацию.
+DIALOG_LOG_MAX_FILES_ENV = "DIALOG_LOG_MAX_FILES"
+DIALOG_LOG_MAX_FILES = 200
 
 DIALOG = {
     "running": False,
@@ -3222,6 +3451,35 @@ def dialog_log_dir() -> Path:
     return Path(tempfile.gettempdir()) / "ai-queue-dialog-logs"
 
 
+def dialog_log_max_files() -> int:
+    """Лимит файлов в каталоге логов диалога (P4.015)."""
+    raw = (os.environ.get(DIALOG_LOG_MAX_FILES_ENV) or "").strip()
+    if not raw:
+        return DIALOG_LOG_MAX_FILES
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DIALOG_LOG_MAX_FILES
+
+
+def prune_dialog_logs(log_dir: Path, max_files: int) -> None:
+    """Оставить в log_dir не больше max_files *.log, удаляя самые старые."""
+    if max_files <= 0:
+        return
+    try:
+        files = sorted(
+            (p for p in log_dir.glob("*.log") if p.is_file()),
+            key=lambda p: (p.stat().st_mtime, p.name),
+        )
+    except OSError:
+        return
+    for old in files[:-max_files]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
 def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
                      prompt, stdout, stderr, error) -> str:
     """Лог одного хода (P4.029). Ошибка записи не должна ломать сам ход."""
@@ -3245,6 +3503,7 @@ def write_dialog_log(turn_no, who, agent, model, duration_s, exit_code,
             f"--- stderr ---\n{stderr}\n"
         )
         atomic_write(path, content)
+        prune_dialog_logs(log_dir, dialog_log_max_files())
         return str(path)
     except Exception:
         # Логирование — побочный эффект: его сбой не должен ронять диалог.
@@ -5402,6 +5661,41 @@ def main():
                 os.environ["DIALOG_LOG_DIR"] = old_dlg_dir
             shutil.rmtree(dlg_logs, ignore_errors=True)
 
+        # 20в2. P4.015: ротация логов диалога по DIALOG_LOG_MAX_FILES —
+        # после записи нового лога самые старые *.log сверх лимита удаляются
+        rot_logs = Path(tempfile.mkdtemp(prefix="ai-queue-dlg-rot-"))
+        old_dlg_dir2 = os.environ.get("DIALOG_LOG_DIR")
+        old_dlg_max = os.environ.get("DIALOG_LOG_MAX_FILES")
+        os.environ["DIALOG_LOG_DIR"] = str(rot_logs)
+        os.environ["DIALOG_LOG_MAX_FILES"] = "2"
+        try:
+            old1 = rot_logs / "2000-01-01_00-00-00_000__1_t01_deepseek.log"
+            old2 = rot_logs / "2000-01-02_00-00-00_000__1_t02_deepseek.log"
+            old1.write_text("old1\n", encoding="utf-8")
+            old2.write_text("old2\n", encoding="utf-8")
+            os.utime(old1, (946684800, 946684800))
+            os.utime(old2, (946771200, 946771200))
+            new_log = ui.write_dialog_log(3, "mimo", "queue-readonly", "m", 0.1, 0,
+                                          "p", "o", "", "")
+            ok(bool(new_log) and Path(new_log).is_file(),
+               f"лог диалога не записан: {new_log!r}")
+            remaining = sorted(rot_logs.glob("*.log"))
+            ok([p.name for p in remaining] == [old2.name, Path(new_log).name],
+               f"ротация логов диалога: осталось {[p.name for p in remaining]}")
+            ok(not old1.exists(), "самый старый лог диалога не удалён")
+            ok("turn: 3" in Path(new_log).read_text(encoding="utf-8"),
+               "новый лог диалога повреждён")
+        finally:
+            if old_dlg_dir2 is None:
+                os.environ.pop("DIALOG_LOG_DIR", None)
+            else:
+                os.environ["DIALOG_LOG_DIR"] = old_dlg_dir2
+            if old_dlg_max is None:
+                os.environ.pop("DIALOG_LOG_MAX_FILES", None)
+            else:
+                os.environ["DIALOG_LOG_MAX_FILES"] = old_dlg_max
+            shutil.rmtree(rot_logs, ignore_errors=True)
+
         # 20г. P3.012: CLI `round.py sync` подхватывает консольный прогон
         # feed.ps1 (ui.py при этом не запускался) и раскладывает артефакты
         cli_proj = tmp / "Анализ" / today / "Проекты" / "CliSync" / "Вход"
@@ -5630,8 +5924,12 @@ OpenCode в режиме только чтения и раскладывает �
 - `feed.ps1` — раздатчик очереди (UTF-8 с BOM, Windows PowerShell 5.1):
   межпроцессная блокировка `feed.lock` (занято дольше `-LockWaitSeconds`,
   по умолчанию 30 с → exit 75), запись `state.tsv` через `state.tsv.<PID>.tmp`
-  с повтором `Move-Item` при sharing violation (до 10 попыток по 150 мс —
-  читатель `ui.py` может держать файл открытым), вход всегда передаётся
+  и атомарную замену `[System.IO.File]::Replace` (резервный `.bak` удаляется;
+  при первом создании — `Move-Item`), с повтором до 10 попыток по 150 мс при
+  sharing violation (читатель `ui.py` может держать файл открытым); строка
+  состояния фиксируется до переноса файла в `done\`/`failed\`, `Resolve-Opencode`
+  берёт только `CommandType Application` (функция/алиас `opencode` не подменяет
+  CLI), вход всегда передаётся
   через `--file` (без inline-ветки: нет лимита командной строки и риска
   cmd-метасимволов при `.cmd`-шиме opencode),
   `-OnlyFile <имя>` обрабатывает только указанный файл `inbox\`, при повторе
@@ -5644,7 +5942,9 @@ OpenCode в режиме только чтения и раскладывает �
   `ошибка(1)`, попытка переноса в `failed\`, остальные файлы обрабатываются.
   Маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===` разбираются
   только в начале строки (`(?ms)`), `Remove-FenceLines` снимает лишь внешнюю
-  обёртку ```...``` (внутренние блоки кода сохраняются).
+  обёртку ```...``` (внутренние блоки кода сохраняются). Логи `logs\` ротируются
+  по `-LogMaxFiles` (по умолчанию 200, 0 отключает): после записи нового лога
+  самые старые `*.log` сверх лимита удаляются.
 - `test-feed.ps1` — автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM):
   синтаксис, `-SyncOnly`, маркеры и markdown-обёртка, `-` вместо промта,
   `input_mode: file` (вход всегда через `--file`), дубликат по SHA-256
@@ -5655,8 +5955,11 @@ OpenCode в режиме только чтения и раскладывает �
   строкам (`$archiveRows`: второй дубль уходит в `done\` без вызова LLM),
   пустой файл (пропуск без строки и LLM), залоченный файл (`ошибка(1)` + лог
   `Сбой обработки файла`, прогон не обрывается), внутренний блок ```python и
-  цитата трёх маркеров одной строкой (разбор только по началу строки);
-  работает во временном каталоге и не вызывает LLM.
+  цитата трёх маркеров одной строкой (разбор только по началу строки),
+  `НЕТ_МАРКЕРОВ`, `ошибка(2)` без `agent-prompt.txt`, `ошибка(127)` без CLI
+  (функция `opencode` не подменяет CLI), коллизия имён `_2` (вердикт, промт,
+  `done\`), файл с UTF-8 BOM, `-OnlyFile` несуществующего имени, ротация
+  `logs\` по `-LogMaxFiles`; работает во временном каталоге и не вызывает LLM.
 - `test-ui.py` — HTTP-проверки `ui.py` без LLM (stdlib): временный
   `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; экраны,
   коды 200/202/400/403/404/409/413/415/500, чужой `Origin` и чужой `Host`,
@@ -5665,8 +5968,8 @@ OpenCode в режиме только чтения и раскладывает �
   процессов при таймауте `run_feed`, облегчённый и постраничный
   `/api/archive` с `/api/archive/detail`, `node --check` JS обоих экранов,
   непарная `"` в начале `verdict_short` не склеивает строки `state.tsv`
-  (`QUOTE_NONE` в `read_state`), отсутствие `*.tmp`; временный каталог
-  удаляется.
+  (`QUOTE_NONE` в `read_state`), ротация логов диалога по
+  `DIALOG_LOG_MAX_FILES`, отсутствие `*.tmp`; временный каталог удаляется.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: агент `queue-readonly` (только
@@ -5704,7 +6007,8 @@ OpenCode в режиме только чтения и раскладывает �
   документы не изменяются (runtime, в git не входит).
 - `inbox\` — входящие `.txt`; `done\` — успешно разобранные; `failed\` — ошибки.
 - `verdicts\<BaseName>.verdict.txt`, `prompts\<BaseName>.google.txt` — результаты.
-- `logs\` — полный лог вызова; `state.tsv` — статусы прогонов по SHA-256;
+- `logs\` — полный лог вызова (ротация по `-LogMaxFiles`, по умолчанию 200
+  файлов, старые сверх лимита удаляются); `state.tsv` — статусы прогонов по SHA-256;
   `feed.lock` — только пока идёт `feed.ps1` (в git и снимок не входит).
 - `Анализ\<ДДММГГ>\Проекты\<проект>\` — архив разборов: `Вход\` (исходные
   `.txt`), `Вердикт opencode\<N>\`, `Промты гугл\`, `Анализ ИИ чатов\Анализ <модель>\`;
@@ -5860,7 +6164,9 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 корня очереди (перенаправляется одной переменной окружения, например в
 `D:\ai-queue\logs\dialog`); лог пишется в `finally` при любом исходе хода,
 включая отсутствие `opencode` и таймаут (тогда `exit_code: timeout` и
-частичный вывод до `taskkill`). Роли заданы
+частичный вывод до `taskkill`). Каталог логов ротируется по
+`DIALOG_LOG_MAX_FILES` (по умолчанию 200 файлов, 0 отключает): после записи
+нового лога самые старые `*.log` сверх лимита удаляются. Роли заданы
 в `DIALOG_ROLES`: канал документации и фактов (`google`), исполнитель
 (`deepseek`), ревьюер без права правки файлов (`mimo`). Порядок по умолчанию
 `google → deepseek → mimo → …` (передаётся в `order`/`--order`), модели:
@@ -5915,7 +6221,7 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 # Что доделать — очередь D:\ai-queue
 
 Срез: 26.12.2026.
-Открыто / закрыто: 27 / 43. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 23 / 47. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
 План закрытия (по `Промты гугл\10.txt`, 26.12.2026) — сквозные волны, после
 каждой гейт: `check.cmd` exit 0 → перенос ID в `Что сделано.txt` с фактическим
@@ -5923,7 +6229,7 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 повторный `check.cmd` exit 0; при красной проверке чинить причину на месте,
 к следующей волне не переходить и не выдумывать результаты живых прогонов:
 1. P4.001–P4.004 — надёжность раздатчика и парсинга — **закрыта 26.12.2026**;
-2. P4.009, P4.010, P4.011, P4.015 — запись состояния, CLI, покрытие, ротация логов;
+2. P4.009, P4.010, P4.011, P4.015 — запись состояния, CLI, покрытие, ротация логов — **закрыта 26.12.2026**;
 3. P4.005–P4.008, P4.012 — безопасность HTTP, валидация, round.py;
 4. P4.035, P4.036, P4.013, P4.014, P4.027 — MCP, конфиг, компактные промты;
 5. P4.018–P4.022, P4.025, P4.028, P4.031–P4.034 — оркестратор диалога;
@@ -5937,13 +6243,9 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 - [ ] P4.006 — round.py: таймаут ожидания задачи в `_wait_job` (сейчас `while True` без лимита — при зависании job CLI виснет) и рабочий флаг `--from-clipboard` для `step`/`chat` (в тексте ошибки подсказка есть, флага в парсере нет, `clipboard_get()` не вызывается) — либо добавить флаг, либо убрать подсказку | доказательство: `python -B round.py step --help` и прогон без LLM
 - [ ] P4.007 — ui.py: валидация `dateKey` как реальной даты через существующий `parse_date_key()` (`ui.py:965`) — сейчас только `^\d{6}$`, можно создать папку `999999` | доказательство: сценарий test-ui.py с dateKey=999999 → 400
 - [ ] P4.008 — ui.py карантин: нормализация первой строки вердикта (BOM/пробелы уже снимаются, но регистр нет — «Принять» не пройдёт проверку `startswith('ПРИНЯТЬ')`); явно задокументировать правило | доказательство: сценарий test-ui.py
-- [ ] P4.009 — feed.ps1: писать строку состояния до переноса файла в `done\` (сейчас файл уходит в done до Write-State — при сбое записи состояния теряется учёт) и заменить `Move-Item -Force` в Write-State на `[System.IO.File]::Replace` (в PS 5.1 это удаление+переименование, а не атомарная замена): fallback при первом создании файла и retry при sharing violation | доказательство: сценарий test-feed.ps1
-- [ ] P4.010 — feed.ps1 Resolve-Opencode: фильтр `CommandType -eq 'Application'` — функция/алиас с именем `opencode` даёт пустой `.Source` | доказательство: сценарий или комментарий + прогон
-- [ ] P4.011 — test-feed.ps1: закрыть дыры покрытия — `НЕТ_МАРКЕРОВ`, `ошибка(2)` (нет промта), `ошибка(127)` (нет CLI), коллизия имён `__2`, пустой файл, файл с BOM, `-OnlyFile` для несуществующего имени | доказательство: `powershell -File test-feed.ps1` — exit 0
 - [ ] P4.012 — ui.py: вынести общий JS (`cleanPastedText`, `clearBody`, `pasteFromClipboard`) в единую строковую константу, подставляемую в `HTML_ARCHIVE` и `HTML_QUEUE` — функции продублированы целиком, правка правил очистки обновляет только один экран | доказательство: `node --check` обоих экранов + сценарии test-ui.py
 - [ ] P4.013 — opencode.jsonc: deny-by-default allowlist для `queue-readonly` и `google-ai` (сначала `deny *`, затем явные `allow` только нужных инструментов — сейчас `allow *` + deny, новые инструменты OpenCode окажутся разрешёнными по умолчанию); в google-ai запретить схемы `file://`, `chrome://`, `localhost` и оставить навигацию только по доменам google.com (чужие вкладки/профиль, отдельный профиль браузера); учесть канал эксфильтрации «prompt injection → содержимое mcp-kb в URL-параметрах»; первым шагом — изоляция mcp-kb от google-ai, вынесена в P4.035 | доказательство: `opencode mcp list` + живой прогон google-ai
 - [ ] P4.014 — README.md / снимок: поправить формулировку про `feed.lock` (пустой файл остаётся на диске после запуска, снимок трактует это как «не закрыт»), описание агента `google-ai` в opencode.jsonc всё ещё ссылается на `https://google.com/aimode` (в регионе 404, рабочий путь через главную Google udm=50), loopback-сервер без аутентификации — в модели угроз (путь `mcp-kb-server.mjs` уже приведён к `E:\info-main\00-Общее` — AQ-006) | доказательство: README.md + `python -B tools\build-test-snapshot.py --check`
-- [ ] P4.015 — ротация старых файлов в `logs\` (feed.ps1) и в каталоге логов диалога `dialog_log_dir()` (`%TEMP%\ai-queue-dialog-logs`, P4.029): настраиваемый лимит количества файлов, сверх лимита удалять самые старые | доказательство: сценарий test-feed.ps1 + сценарий ротации логов диалога в test-ui.py
 - [ ] P4.016 — google-ai: запасной сценарий и понятная ошибка при изменении интерфейса Google/капче (DOM-сценарий «Режим ИИ» хрупок, живой прогон был один раз) | доказательство: описание в README + живой прогон
 
 Остаток по новой схеме «диалог Google ↔ deepseek ↔ mimo без txt-файлов» (оркестратор в памяти `ui.py`, история не пишется на диск), срез 25.12.2026.
@@ -5977,6 +6279,10 @@ URL содержит `udm=50`). Запись, shell, webfetch и выход за
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
 
+26.12.2026 — P4.015 — ротация логов: `feed.ps1` получил `-LogMaxFiles` (по умолчанию 200, ≤0 отключает) и `Remove-OldLogs` после записи каждого лога — самые старые `*.log` сверх лимита удаляются; `ui.py` — `DIALOG_LOG_MAX_FILES` (по умолчанию 200, 0 отключает) и `prune_dialog_logs()` после `write_dialog_log()`; сценарий 10 `test-feed.ps1` (old1 удалён, old2 и новый лог остались) и сценарий 20в2 `test-ui.py` (то же для логов диалога) (доказательство: `powershell -File test-feed.ps1` — exit 0; `python -B test-ui.py` — 164 проверки, exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.011 — `test-feed.ps1`: закрыты дыры покрытия — сценарии 9а–9ж: `НЕТ_МАРКЕРОВ` (фейк `nomarkers`), `ошибка(2)` без `agent-prompt.txt`, `ошибка(127)` без CLI, коллизия имён `_2` для вердикта/промта/`done\`, файл с UTF-8 BOM (хеш по байтам с BOM), `-OnlyFile` несуществующего имени (exit 0, state.tsv не меняется); пустой файл уже в 7д (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.010 — `feed.ps1` `Resolve-Opencode`: `Get-Command -Name 'opencode' -CommandType Application` — функция/алиас `opencode` с пустым `.Source` больше не выбираются; сценарий 9г `test-feed.ps1` (функция `opencode` в дочернем PowerShell при пустом PATH/LOCALAPPDATA → `ошибка(127)` и лог «Не найден CLI opencode», а не `ошибка(1)`) (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)
+26.12.2026 — P4.009 — `feed.ps1`: `Write-State` пишет `state.tsv.<PID>.tmp` и заменяет `state.tsv` через `[System.IO.File]::Replace` (резервный `.bak` удаляется; fallback `Move-Item` при первом создании; retry до 10×150 мс при sharing violation); статус фиксируется в `state.tsv` до `Move-ToDir` — в `-SyncOnly` (дубль) и `Invoke-InboxFile` (дубль, ошибки, `НЕТ_МАРКЕРОВ`, успех); сценарий 7б `test-feed.ps1` (state.tsv удерживается читателем — retry завершается exit 0) и проверка 11 (нет `state.tsv.<PID>.tmp`/`.bak`) (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.004 — `feed.ps1`: маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===` привязаны к началу строки (`(?ms)^...[ \t]*\r?$`), цитата маркеров в середине строки больше не ломает разбор; `Remove-FenceLines` снимает только внешнюю обёртку ```...``` (первая и последняя непустые строки — заборы), внутренние блоки кода сохраняются; сценарий 7е `test-feed.ps1` (цитата трёх маркеров одной строкой + внутренний ```python в вердикте сохраняется, цитата в вердикт не попадает) (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.003 — `ui.py` `read_state()`: `quoting=csv.QUOTE_NONE` — `verdict_short`, начинающийся с непарной двойной кавычки, больше не склеивает соседние строки `state.tsv` (замер: `QUOTE_MINIMAL` давал 1 строку, `QUOTE_NONE` — 2); сценарий 12б `test-ui.py` (две строки, первая начинается с `"ПРИНЯТЬ — цитата модели`, вторая цела) (доказательство: `python -B test-ui.py` — 160 проверок, exit 0; `check.cmd` — exit 0)
 26.12.2026 — P4.002 — `feed.ps1`: 0-байтные и меняющиеся за 150 мс (`Length`/`LastWriteTimeUtc.Ticks`) `.txt` пропускаются через `Test-StableFile` и в `-SyncOnly`, и в полном прогоне — без строки в `state.tsv` и без вызова LLM; сценарий 7д `test-feed.ps1` (пустой файл при `mode=fail` остаётся в inbox, строки нет и в `-SyncOnly`, и в полном прогоне) (доказательство: `powershell -File test-feed.ps1` — exit 0; `check.cmd` — exit 0)
