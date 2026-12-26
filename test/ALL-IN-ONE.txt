@@ -60,12 +60,17 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 341 проверки (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 348 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
-placeholder-поля моделей); волна 6
+placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
+найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
+`WinError 267`); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
-limit reached` (exit 1), поэтому P4.016/P4.017 оставлены открытыми с пометкой
-«не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
+limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue dialog` —
+exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
+`ok: true`), но при запущенном `opencode-desktop` браузер к CLI-сессии не
+подключён (`browser:* deny`, `skill:browser deny`, attach 400/499), поэтому
+P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
 счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
 причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
 `job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
@@ -763,7 +768,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **341 проверка**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **348 проверок**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -866,21 +871,31 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 `value=""` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`, в HTML нет
 захардкоженных `value="opencode/…"`/`value="ollama/…"` и неподставленных
 `__DLG_*__`, `dialogStart()` собирает `payload` и добавляет `order` только
-при непустом поле; `node --check` JS — exit 0;
+при непустом поле; `node --check` JS — exit 0; сценарий 35: отсутствующий
+`--root` у `round.py dialog` и `ROOT` у `dialog_turn()` дают «Каталог очереди не
+найден» (exit 1 без `WinError 267`), лог хода содержит ту же ошибку;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
-Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
-проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
-CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон `google-ai`
-в волнах 4–5 не выполнялся: `opencode mcp list` (OpenCode v2.6.7) показал
-`✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
+Живого прогона диалога с настоящим LLM на момент волн 4–5 **не было** —
+`dialog_turn` проверялся только подменным `opencode.cmd`; поведение `--file` в
+реальном CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон
+`google-ai` в волнах 4–5 не выполнялся: `opencode mcp list` (OpenCode v2.6.7)
+показал `✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
 подтвердили разбор `opencode.jsonc` и deny-by-default правила, а в CLI без
 desktop-браузера каталог `browser` отключён — живой стенд остаётся на
 P4.016/P4.017. Волна 6 (26.12.2026): `opencode-cli.exe mcp list` → `✓ mcp-kb
-connected` (exit 0), но реальный `opencode run --agent google-ai --model
+connected` (exit 0), реальный `opencode run --agent google-ai --model
 opencode/deepseek-v4.1-flash-free --file <tmp>` завершился за 1 с с `Error:
 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to
-keep going, or switch models.` (exit 1) — живого LLM-прогона не было,
-P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде».
+keep going, or switch models.` (exit 1); отдельный живой 2-ходовый прогон
+`round.py --root E:\Aiqueue dialog --order google,ollama --models
+google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
+--max-turns 2 --json` — exit 0, `turn: 2`: ход `google` — `ok: false`,
+`skipped: true`, `Free usage limit reached` (не капча/DOM), ход `ollama` —
+`ok: true` с реальным ответом; `opencode-desktop` запущен, но к CLI-сессии
+браузер не подключён (`browser:* deny`, `skill:browser deny`, attach 400/499),
+проба `google-ai` с `ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без
+вывода). P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом
+стенде», счётчик — `2 / 68`.
 
 ## 8. Замеченные особенности и вопросы для аудита
 
@@ -1008,17 +1023,17 @@ P4.016/P4.017 оставлены открытыми с пометкой «не �
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 49066 | 513 | нет | `247119e1243c7d4d74188ba0bb6908068d7dfd89fad6d1fbc284136bb629241e` |
+| `README.md` | 50484 | 526 | нет | `00a39b48ab024669378ecec1a74b45ab4be3a0757a1ec36e70b202167cac81e5` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
 | `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
-| `test-ui.py` | 100306 | 1553 | нет | `77fc920823bdc2a72c24fb560c2dd82e217cd19450077d9cf8d848d2863d9a7a` |
+| `test-ui.py` | 102950 | 1598 | нет | `60a9f1fe02de3252bc4ce3ddb646536cd29ae10d16a55f5765daafc732b18dc8` |
 | `opencode.jsonc` | 4287 | 64 | нет | `0307df35d0219c49c973afdb17fa2ad8eef5afd6a3e580485a4dee009222184f` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 135440 | 3130 | нет | `8ba99e7f98c13fd8061a399e6ffc967b29e96a4d0a1fd34bf7740316fb3fafbe` |
-| `round.py` | 16817 | 400 | нет | `34ac2511e917f94e6e53411de4f17fb2c7988f47c85ed8974353a0aeff5b4c6a` |
-| `Что доделать.txt` | 3967 | 28 | нет | `4c4477879df971dfb1d85c37129f1e69a26faf9597509a9bc4a73e61b3d5d2f4` |
+| `ui.py` | 135593 | 3133 | нет | `4ac1c971a16ba9b0ac76a7b47e598e37590929d6ca0e3b74a2854a4d4a73131a` |
+| `round.py` | 17068 | 405 | нет | `8b9dd55aa8d93a61cf4af4a21f9eb75ab8ce6394285c7158c0d7fc530861869c` |
+| `Что доделать.txt` | 4863 | 40 | нет | `8ebb88e64a1a2af9d55cd0523eb5f6323afac58e27884ea97346abc6aeb4feb8` |
 | `Что сделано.txt` | 78999 | 79 | нет | `22989dde34b7aab37f14b6aacba622ba9993dc603db71b2ec109db4c6349ef4a` |
 
 ## Служебные файлы
@@ -4181,6 +4196,9 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
         if dialog_stop_requested():
             error_msg = "остановлено вручную"
             return False, "", error_msg
+        if not ROOT.is_dir():
+            error_msg = f"Каталог очереди не найден: {ROOT}"
+            return False, "", error_msg
         # Всё тело — внутри try: любой исход хода (нет opencode, OSError,
         # таймаут, ненулевой exit) должен попасть в лог (P4.029).
         exe = resolve_opencode()
@@ -5818,6 +5836,7 @@ def main(argv=None):
     except (AttributeError, ValueError):
         pass
     argv = list(sys.argv[1:] if argv is None else argv)
+    explicit_root = "--root" in argv
     argv = _extract_root(argv)
     if ROOT_ARG:
         os.environ["AI_QUEUE_ROOT"] = str(Path(ROOT_ARG).resolve())
@@ -5827,6 +5846,10 @@ def main(argv=None):
         sys.path.insert(0, script_dir)
     import ui  # noqa: E402 - после установки AI_QUEUE_ROOT
     try:
+        if explicit_root:
+            root_path = Path(ROOT_ARG).resolve()
+            if not root_path.is_dir():
+                raise RuntimeError(f"Каталог очереди не найден: {root_path}")
         return args.func(args, ui)
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
@@ -7347,6 +7370,51 @@ console.log('INCREMENTAL_OK');
                 ok(r_h.returncode == 0 and marker in r_h.stdout,
                    f"{hname}: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
 
+        # 35. Понятная ошибка при отсутствии каталога ROOT вместо [WinError 267]
+        missing_root = tmp / "no-such-queue-root"
+        ok(not missing_root.exists(), "тестовый отсутствующий ROOT внезапно существует")
+        r_missing = subprocess.run(
+            [sys.executable, "-B", str(HERE / "round.py"),
+             "--root", str(missing_root), "dialog",
+             "--question", "нет корня", "--max-turns", "1", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_missing.returncode == 1,
+           f"round.py с отсутствующим ROOT: rc={r_missing.returncode} "
+           f"{r_missing.stderr[:300]}")
+        ok("Каталог очереди не найден: " in r_missing.stderr
+           and str(missing_root) in r_missing.stderr,
+           f"round.py: нет понятной ошибки: {r_missing.stderr[:300]}")
+        ok("WinError 267" not in (r_missing.stdout + r_missing.stderr),
+           "round.py: остался сырой WinError 267")
+        miss_log_dir = Path(tempfile.mkdtemp(prefix="ai-queue-miss-root-logs-"))
+        old_miss_log_dir = os.environ.get("DIALOG_LOG_DIR")
+        old_ui_root = ui.ROOT
+        os.environ["DIALOG_LOG_DIR"] = str(miss_log_dir)
+        ui.ROOT = missing_root
+        try:
+            m_ok, m_text, m_err = ui.dialog_turn("google", "нет корня", [], turn_no=41)
+        finally:
+            ui.ROOT = old_ui_root
+            if old_miss_log_dir is None:
+                os.environ.pop("DIALOG_LOG_DIR", None)
+            else:
+                os.environ["DIALOG_LOG_DIR"] = old_miss_log_dir
+        try:
+            ok(m_ok is False and m_text == ""
+               and m_err == f"Каталог очереди не найден: {missing_root}",
+               f"dialog_turn без ROOT: {m_ok!r} {m_text!r} {m_err!r}")
+            miss_logs = list(miss_log_dir.glob("*_t41_google.log"))
+            ok(len(miss_logs) == 1,
+               f"dialog_turn без ROOT: ожидался 1 лог хода, найдено {len(miss_logs)}")
+            if miss_logs:
+                miss_log_txt = miss_logs[0].read_text(encoding="utf-8")
+                ok(f"Каталог очереди не найден: {missing_root}" in miss_log_txt
+                   and "WinError 267" not in miss_log_txt,
+                   f"лог хода без ROOT не содержит понятной ошибки: {miss_log_txt[:400]}")
+        finally:
+            shutil.rmtree(miss_log_dir, ignore_errors=True)
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
@@ -7636,8 +7704,10 @@ OpenCode в режиме только чтения и раскладывает �
   --include-context`, контекст проекта только на чтение (`includeContext`),
   правила достоверности в промте, клиентский экспорт `.md`/`.txt` в Node
   (Blob + `<a download>`, без сервера), `confirm()` перед повторным стартом,
-  инкрементальное дописывание ходов и индикатор на `/queue`. Временный каталог
-  удаляется; всего 341 проверка.
+  инкрементальное дописывание ходов и индикатор на `/queue`, понятная ошибка
+  «Каталог очереди не найден» при отсутствии `ROOT` в `round.py --root` и
+  `dialog_turn()` (вместо сырого `WinError 267`, с записью в лог хода).
+  Временный каталог удаляется; всего 348 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -7706,7 +7776,11 @@ OpenCode в режиме только чтения и раскладывает �
   проекта и `git status --short` в промте, только чтение), `--timeout`
   (по умолчанию 1800 с, по истечении — `stop_dialog()`), `--json` (сырое
   состояние вместо печати транскрипта; ходы без маркера — с пометкой
-  `[нет маркера ===STATUS===]`).
+  `[нет маркера ===STATUS===]`). Если явный `--root` указывает на
+  несуществующий каталог, `round.py` до запуска подкоманды завершается с exit 1
+  и сообщением «Каталог очереди не найден: <путь>» в stderr (без сырого
+  `WinError 267`); `dialog_turn()` при отсутствующем `ROOT` возвращает ту же
+  ошибку и фиксирует её в логе хода.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -7893,8 +7967,15 @@ per-URL permissions). В CLI без подключённого desktop-брау�
 connected` (exit 0), но реальный `opencode run --agent google-ai --model
 opencode/deepseek-v4.1-flash-free --file …` завершился `Error: Free usage limit
 reached. Connect a provider or subscribe to OpenCode Go to keep going, or
-switch models.` (exit 1) — живого LLM-прогона не было, P4.016/P4.017 остаются
-открытыми с пометкой «не проверено на живом стенде».
+switch models.` (exit 1). Отдельный живой 2-ходовый прогон `round.py --root
+E:\Aiqueue dialog` — exit 0, `turn: 2`: ход `google` пропущен по квоте
+(`ok: false`, `skipped: true`, `Free usage limit reached`), ход
+`ollama/qwen2.5-coder:14b` завершился успешно (`ok: true`). При запущенном
+`opencode-desktop` браузер к CLI-сессии не прикрепляется: у `google-ai` в
+итоговом `debug agents` стоят `browser:* deny` и `skill:browser deny`, запросы
+`/api/rpc/experimental.browser/attach` завершаются 400/499; проба `google-ai` с
+`ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без вывода). Поэтому
+P4.016/P4.017 остаются открытыми с пометкой «не проверено на живом стенде».
 
 Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
 очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на
@@ -8080,6 +8161,18 @@ deepseek/mimo/ollama (таймаут хода 420 с, `taskkill /T /F` как в
    → `Error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go
    to keep going, or switch models.` (exit 1); живой прогон не выполнен, пункты
    оставлены открытыми — **не проверено на живом стенде**.
+
+   Дополнительно проверено 26.12.2026: живой 2-ходовый прогон
+   `round.py --root E:\Aiqueue dialog` (логи
+   2026-12-26_11-44-15_613__11412_t01_google.log и
+   2026-12-26_11-44-34_017__11412_t02_ollama.log) прошёл с exit 0 и turn: 2:
+   ход google упал по квоте `Free usage limit reached` (ok: false, skipped: true),
+   ход `ollama/qwen2.5-coder:14b` завершился успешно (ok: true);
+   `opencode-desktop` был запущен, но к CLI-сессии браузер не подключён:
+   в итоговом `debug agents` у `google-ai` стоят `browser:* deny` и
+   `skill:browser deny`, запросы `/api/rpc/experimental.browser/attach`
+   завершаются 400/499; проба `google-ai` с `ollama/qwen3:8b` остановлена
+   через 341 с, rc=-1, без вывода.
 
 Остаток по аудиту тремя моделями (qwen / deepseek / гугл, `E:\Анализ Aiqueue\251226`), срез 25.12.2026.
 Совпавшие с уже закрытыми P3.001–P3.010 (атомарная запись в inbox, retry Move-Item, taskkill дерева, всегда `--file`, анализы по раундам, Host и 500, суффикс лога, откат при 409, test-ui.py, лёгкий архив) и с AQ-004 сюда не переносились.

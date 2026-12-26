@@ -381,6 +381,7 @@ def main(argv=None):
     except (AttributeError, ValueError):
         pass
     argv = list(sys.argv[1:] if argv is None else argv)
+    explicit_root = "--root" in argv
     argv = _extract_root(argv)
     if ROOT_ARG:
         os.environ["AI_QUEUE_ROOT"] = str(Path(ROOT_ARG).resolve())
@@ -390,6 +391,10 @@ def main(argv=None):
         sys.path.insert(0, script_dir)
     import ui  # noqa: E402 - после установки AI_QUEUE_ROOT
     try:
+        if explicit_root:
+            root_path = Path(ROOT_ARG).resolve()
+            if not root_path.is_dir():
+                raise RuntimeError(f"Каталог очереди не найден: {root_path}")
         return args.func(args, ui)
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)

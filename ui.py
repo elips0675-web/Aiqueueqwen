@@ -1903,6 +1903,9 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
         if dialog_stop_requested():
             error_msg = "остановлено вручную"
             return False, "", error_msg
+        if not ROOT.is_dir():
+            error_msg = f"Каталог очереди не найден: {ROOT}"
+            return False, "", error_msg
         # Всё тело — внутри try: любой исход хода (нет opencode, OSError,
         # таймаут, ненулевой exit) должен попасть в лог (P4.029).
         exe = resolve_opencode()

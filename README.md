@@ -92,8 +92,10 @@ OpenCode в режиме только чтения и раскладывает �
   --include-context`, контекст проекта только на чтение (`includeContext`),
   правила достоверности в промте, клиентский экспорт `.md`/`.txt` в Node
   (Blob + `<a download>`, без сервера), `confirm()` перед повторным стартом,
-  инкрементальное дописывание ходов и индикатор на `/queue`. Временный каталог
-  удаляется; всего 341 проверка.
+  инкрементальное дописывание ходов и индикатор на `/queue`, понятная ошибка
+  «Каталог очереди не найден» при отсутствии `ROOT` в `round.py --root` и
+  `dialog_turn()` (вместо сырого `WinError 267`, с записью в лог хода).
+  Временный каталог удаляется; всего 348 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -162,7 +164,11 @@ OpenCode в режиме только чтения и раскладывает �
   проекта и `git status --short` в промте, только чтение), `--timeout`
   (по умолчанию 1800 с, по истечении — `stop_dialog()`), `--json` (сырое
   состояние вместо печати транскрипта; ходы без маркера — с пометкой
-  `[нет маркера ===STATUS===]`).
+  `[нет маркера ===STATUS===]`). Если явный `--root` указывает на
+  несуществующий каталог, `round.py` до запуска подкоманды завершается с exit 1
+  и сообщением «Каталог очереди не найден: <путь>» в stderr (без сырого
+  `WinError 267`); `dialog_turn()` при отсутствующем `ROOT` возвращает ту же
+  ошибку и фиксирует её в логе хода.
 - `quarantine\` — карточки карантинного экспорта только итогов `ПРИНЯТЬ`
   (`<SHA-256 входа>.md`: дата, проект, раунд, SHA-256 входа, ссылка на
   `.verdict.txt`); повтор по SHA-256 отклоняется, `Анализ\` и внешние
@@ -349,8 +355,15 @@ per-URL permissions). В CLI без подключённого desktop-брау�
 connected` (exit 0), но реальный `opencode run --agent google-ai --model
 opencode/deepseek-v4.1-flash-free --file …` завершился `Error: Free usage limit
 reached. Connect a provider or subscribe to OpenCode Go to keep going, or
-switch models.` (exit 1) — живого LLM-прогона не было, P4.016/P4.017 остаются
-открытыми с пометкой «не проверено на живом стенде».
+switch models.` (exit 1). Отдельный живой 2-ходовый прогон `round.py --root
+E:\Aiqueue dialog` — exit 0, `turn: 2`: ход `google` пропущен по квоте
+(`ok: false`, `skipped: true`, `Free usage limit reached`), ход
+`ollama/qwen2.5-coder:14b` завершился успешно (`ok: true`). При запущенном
+`opencode-desktop` браузер к CLI-сессии не прикрепляется: у `google-ai` в
+итоговом `debug agents` стоят `browser:* deny` и `skill:browser deny`, запросы
+`/api/rpc/experimental.browser/attach` завершаются 400/499; проба `google-ai` с
+`ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без вывода). Поэтому
+P4.016/P4.017 остаются открытыми с пометкой «не проверено на живом стенде».
 
 Диалог «Режим ИИ Google ↔ deepseek ↔ mimo» идёт **без txt-файлов в корне
 очереди**: `ui.py` держит историю в памяти (`DIALOG` под `DIALOG_LOCK`), на

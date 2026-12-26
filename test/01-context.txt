@@ -41,12 +41,17 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 341 проверки (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 348 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
-placeholder-поля моделей); волна 6
+placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
+найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
+`WinError 267`); волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
-limit reached` (exit 1), поэтому P4.016/P4.017 оставлены открытыми с пометкой
-«не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
+limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue dialog` —
+exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
+`ok: true`), но при запущенном `opencode-desktop` браузер к CLI-сессии не
+подключён (`browser:* deny`, `skill:browser deny`, attach 400/499), поэтому
+P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде». Правки аудита 26.12.2026 (без изменения
 счётчика 2 / 68): `start_background_job()` возвращает `(job_id, reason)` —
 причина отказа (диалог/переполнение очереди) фиксируется под `JOB_LOCK`,
 `job_busy_message()` удалена; в `HTML_ARCHIVE` поля `dlg-order`/`dlg-model-*`
@@ -744,7 +749,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **341 проверка**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **348 проверок**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания
@@ -847,21 +852,31 @@ UI — Blob `text/markdown;charset=utf-8` с `# Диалог: …`, заголо
 `value=""` и `placeholder` из `DIALOG_ORDER`/`DIALOG_MODELS`, в HTML нет
 захардкоженных `value="opencode/…"`/`value="ollama/…"` и неподставленных
 `__DLG_*__`, `dialogStart()` собирает `payload` и добавляет `order` только
-при непустом поле; `node --check` JS — exit 0;
+при непустом поле; `node --check` JS — exit 0; сценарий 35: отсутствующий
+`--root` у `round.py dialog` и `ROOT` у `dialog_turn()` дают «Каталог очереди не
+найден» (exit 1 без `WinError 267`), лог хода содержит ту же ошибку;
 `check.cmd` — exit 0; снимок пересобран (`build-test-snapshot.py` — exit 0).
-Живого прогона диалога с настоящим LLM **не было** — `dialog_turn`
-проверялся только подменным `opencode.cmd`; поведение `--file` в реальном
-CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон `google-ai`
-в волнах 4–5 не выполнялся: `opencode mcp list` (OpenCode v2.6.7) показал
-`✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
+Живого прогона диалога с настоящим LLM на момент волн 4–5 **не было** —
+`dialog_turn` проверялся только подменным `opencode.cmd`; поведение `--file` в
+реальном CLI подтверждено живыми P1.002/P1.003 для `feed.ps1`. Живой прогон
+`google-ai` в волнах 4–5 не выполнялся: `opencode mcp list` (OpenCode v2.6.7)
+показал `✓ mcp-kb connected` (exit 0), `opencode debug config`/`debug agents`
 подтвердили разбор `opencode.jsonc` и deny-by-default правила, а в CLI без
 desktop-браузера каталог `browser` отключён — живой стенд остаётся на
 P4.016/P4.017. Волна 6 (26.12.2026): `opencode-cli.exe mcp list` → `✓ mcp-kb
-connected` (exit 0), но реальный `opencode run --agent google-ai --model
+connected` (exit 0), реальный `opencode run --agent google-ai --model
 opencode/deepseek-v4.1-flash-free --file <tmp>` завершился за 1 с с `Error:
 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to
-keep going, or switch models.` (exit 1) — живого LLM-прогона не было,
-P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом стенде».
+keep going, or switch models.` (exit 1); отдельный живой 2-ходовый прогон
+`round.py --root E:\Aiqueue dialog --order google,ollama --models
+google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
+--max-turns 2 --json` — exit 0, `turn: 2`: ход `google` — `ok: false`,
+`skipped: true`, `Free usage limit reached` (не капча/DOM), ход `ollama` —
+`ok: true` с реальным ответом; `opencode-desktop` запущен, но к CLI-сессии
+браузер не подключён (`browser:* deny`, `skill:browser deny`, attach 400/499),
+проба `google-ai` с `ollama/qwen3:8b` остановлена через 341 с (`rc=-1`, без
+вывода). P4.016/P4.017 оставлены открытыми с пометкой «не проверено на живом
+стенде», счётчик — `2 / 68`.
 
 ## 8. Замеченные особенности и вопросы для аудита
 

@@ -1506,6 +1506,51 @@ console.log('INCREMENTAL_OK');
                 ok(r_h.returncode == 0 and marker in r_h.stdout,
                    f"{hname}: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
 
+        # 35. Понятная ошибка при отсутствии каталога ROOT вместо [WinError 267]
+        missing_root = tmp / "no-such-queue-root"
+        ok(not missing_root.exists(), "тестовый отсутствующий ROOT внезапно существует")
+        r_missing = subprocess.run(
+            [sys.executable, "-B", str(HERE / "round.py"),
+             "--root", str(missing_root), "dialog",
+             "--question", "нет корня", "--max-turns", "1", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        ok(r_missing.returncode == 1,
+           f"round.py с отсутствующим ROOT: rc={r_missing.returncode} "
+           f"{r_missing.stderr[:300]}")
+        ok("Каталог очереди не найден: " in r_missing.stderr
+           and str(missing_root) in r_missing.stderr,
+           f"round.py: нет понятной ошибки: {r_missing.stderr[:300]}")
+        ok("WinError 267" not in (r_missing.stdout + r_missing.stderr),
+           "round.py: остался сырой WinError 267")
+        miss_log_dir = Path(tempfile.mkdtemp(prefix="ai-queue-miss-root-logs-"))
+        old_miss_log_dir = os.environ.get("DIALOG_LOG_DIR")
+        old_ui_root = ui.ROOT
+        os.environ["DIALOG_LOG_DIR"] = str(miss_log_dir)
+        ui.ROOT = missing_root
+        try:
+            m_ok, m_text, m_err = ui.dialog_turn("google", "нет корня", [], turn_no=41)
+        finally:
+            ui.ROOT = old_ui_root
+            if old_miss_log_dir is None:
+                os.environ.pop("DIALOG_LOG_DIR", None)
+            else:
+                os.environ["DIALOG_LOG_DIR"] = old_miss_log_dir
+        try:
+            ok(m_ok is False and m_text == ""
+               and m_err == f"Каталог очереди не найден: {missing_root}",
+               f"dialog_turn без ROOT: {m_ok!r} {m_text!r} {m_err!r}")
+            miss_logs = list(miss_log_dir.glob("*_t41_google.log"))
+            ok(len(miss_logs) == 1,
+               f"dialog_turn без ROOT: ожидался 1 лог хода, найдено {len(miss_logs)}")
+            if miss_logs:
+                miss_log_txt = miss_logs[0].read_text(encoding="utf-8")
+                ok(f"Каталог очереди не найден: {missing_root}" in miss_log_txt
+                   and "WinError 267" not in miss_log_txt,
+                   f"лог хода без ROOT не содержит понятной ошибки: {miss_log_txt[:400]}")
+        finally:
+            shutil.rmtree(miss_log_dir, ignore_errors=True)
+
         # 21. Временные файлы не остались
         leftovers = [str(p.relative_to(tmp)) for p in tmp.rglob("*.tmp")]
         ok(not leftovers, f"остались временные файлы: {leftovers}")
