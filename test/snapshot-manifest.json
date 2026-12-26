@@ -214,9 +214,9 @@
       "file": "02-structure.txt",
       "kind": "slice",
       "documents": 0,
-      "chars": 3086,
-      "tokens": 977,
-      "sha256": "811dab88a9af0c13268c7dea10f544d4c0edb63d1223feee678bf2d4edc3abcd"
+      "chars": 3320,
+      "tokens": 1052,
+      "sha256": "ab6a507361aca360511927278d7d666e4b092ccfd3085296007cbf25a56a8acb"
     },
     {
       "file": "03-feed.txt",
@@ -254,9 +254,9 @@
       "file": "ALL-IN-ONE.txt",
       "kind": "all-in-one",
       "documents": 13,
-      "chars": 471009,
-      "tokens": 148189,
-      "sha256": "f8ab8cf8740f17d11a4fa3b934c89d68cfa3414b37d6e9255beeddfb3cbd2629"
+      "chars": 471243,
+      "tokens": 148264,
+      "sha256": "42b7dcc493d2e43314fd596b23a1dd25ea058e02c4fc658c2bce617f77dda66a"
     }
   ],
   "compactOutputs": [
