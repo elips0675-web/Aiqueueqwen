@@ -1,6 +1,6 @@
 # Компакт: код очереди (feed.ps1, test-feed.ps1, ui.py, start-ui.cmd, round.py, test-ui.py, check.cmd)
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Состав (7):
 - `feed.ps1`

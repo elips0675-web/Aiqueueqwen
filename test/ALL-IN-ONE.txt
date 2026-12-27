@@ -1,6 +1,6 @@
 # D:\ai-queue — ALL-IN-ONE для AI-анализа
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Внутри: контекст, структура, feed.ps1 и test-feed.ps1, ui.py + start-ui.cmd + round.py, agent-prompt.txt + opencode.jsonc, README.md + планы/журнал + .gitignore.
 Файлы разделены, чтобы каждый был понятен.
@@ -1120,7 +1120,7 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 
 # Структура снимка D:\ai-queue
 
-Срез: 26.12.2026. Ветка git: `master`.
+Срез: 27.12.2026. Ветка git: `master`.
 
 ## Файлы проекта (13)
 
@@ -1149,20 +1149,22 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 ## Runtime-данные (в снимок не входят)
 
 - `inbox/` — пусто
-- `done/` — пусто
-- `failed/` — пусто
-- `verdicts/` — пусто
-- `prompts/` — пусто
-- `logs/` — пусто
+- `done/` — 1 файл(ов)
+- `failed/` — 2 файл(ов)
+- `verdicts/` — 1 файл(ов)
+- `prompts/` — 1 файл(ов)
+- `logs/` — 3 файл(ов)
 - `quarantine/` — отсутствует
-- `state.tsv` — 84 байт, BOM: да, строк: 1 (только шапка, строк данных: 0)
+- `state.tsv` — 818 байт, BOM: нет, строк: 3 (только шапка, строк данных: 2)
   Шапка: `sha256	status	updated_at	file	verdict_short	verdict_file	google_prompt_file	log`
 - `feed.lock` — присутствует (0 байт; пустой файл остаётся после запуска feed.ps1 и не означает, что прогон ещё идёт)
 
 ## Архив разборов (Анализ/, в снимок не входит)
 
 - `Анализ/261226/`
-  - `Проекты/Ai queue/` — файлов: 1
+  - `Проекты/Ai queue/` — файлов: 4
+    - `Вердикт opencode/`
+    - `Вердикт opencode/1/`
     - `Промты гугл/`
     - `Промты гугл/1/`
 
@@ -1189,7 +1191,7 @@ Runtime-папки и `state.tsv` в снимок не включены (тол�
 
 # Раздатчик очереди feed.ps1 и автотест test-feed.ps1
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Состав (2):
 - `feed.ps1`
@@ -2388,7 +2390,7 @@ try {
 
 # Локальный веб-интерфейс и CLI раундов
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Состав (5):
 - `ui.py`
@@ -8352,7 +8354,7 @@ exit /b 0
 
 # Системный промт и конфиг OpenCode
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Состав (2):
 - `agent-prompt.txt`
@@ -8467,7 +8469,7 @@ Output format (no text before ===VERDICT=== or after ===END===):
 
 # Документация, планы и журнал
 
-Срез: 26.12.2026.
+Срез: 27.12.2026.
 
 Состав (4):
 - `README.md`
