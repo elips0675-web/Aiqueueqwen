@@ -90,17 +90,17 @@
     },
     {
       "path": "Что доделать.txt",
-      "bytes": 2347,
-      "lines": 19,
+      "bytes": 286,
+      "lines": 5,
       "bom": false,
-      "sha256": "3d41800697d4d1415ee44f246ebaac05a801c7ca4e52031b24ef304448061684"
+      "sha256": "663f06ef8a52af547742aa85fe9d266f54ffea76387f06f0c0f2afff550c2a05"
     },
     {
       "path": "Что сделано.txt",
-      "bytes": 85342,
+      "bytes": 85547,
       "lines": 84,
       "bom": false,
-      "sha256": "04f2a69e7e077b10ee244b49ac8fa84b5a58c0bd6379f229bfd6f77fb66d7290"
+      "sha256": "50027f2c25d5715635c085f57391e4deea68a19b8ec9de44ae7c173db92656b0"
     }
   ],
   "tools": [
@@ -214,9 +214,9 @@
       "file": "02-structure.txt",
       "kind": "slice",
       "documents": 0,
-      "chars": 3401,
-      "tokens": 1078,
-      "sha256": "8603b30d55a22f2ab895604c6b425930a325c720d54978e5cb072a0e87e12fb1"
+      "chars": 3422,
+      "tokens": 1086,
+      "sha256": "009f6f87491ee53121289328c29ffaa499de242777da98917b9040532114a6fc"
     },
     {
       "file": "03-feed.txt",
@@ -246,17 +246,17 @@
       "file": "06-docs.txt",
       "kind": "slice",
       "documents": 4,
-      "chars": 105452,
-      "tokens": 36811,
-      "sha256": "978a8cc8a3660a29788857b808078aca05c36936d7d1786dbff795226cddf8ff"
+      "chars": 104184,
+      "tokens": 36363,
+      "sha256": "d10c4d207556e32787409d50ac975faa0b91367af34b593c60639cd6d0b94d24"
     },
     {
       "file": "ALL-IN-ONE.txt",
       "kind": "all-in-one",
       "documents": 13,
-      "chars": 552311,
-      "tokens": 173079,
-      "sha256": "f28ece6f6eaa7badd946081f5ef03beb6f8f72fdb2d3ac6610c7c2e910823cb7"
+      "chars": 551064,
+      "tokens": 172640,
+      "sha256": "2e2c654c38ab2e448423310dae7ac9d107fadaee8db22cabf7b5c9617a9fb9ca"
     }
   ],
   "compactOutputs": [
@@ -280,9 +280,9 @@
       "file": "compact/03-config-docs.txt",
       "kind": "compact",
       "documents": 6,
-      "chars": 112484,
-      "tokens": 38807,
-      "sha256": "bdd8a8bea238d33d74e62409cd0092f160c528ec665d005ebe5d71293d4651b6"
+      "chars": 111216,
+      "tokens": 38359,
+      "sha256": "3c5d5d76911dc476c73fc688e14d5af7048773630711556c4a97e5f3385c788d"
     }
   ],
   "readme": {
