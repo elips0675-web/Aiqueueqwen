@@ -151,7 +151,7 @@ OpenCode в режиме только чтения и раскладывает �
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
-  знаний `mcp-kb` (`node E:/info-main/00-Общее/tools/mcp-kb-server.mjs`) и два
+  знаний `mcp-kb` (`node D:/info-main/00-Общее/tools/mcp-kb-server.mjs`) и два
   агента с политикой deny-by-default (первое правило `deny *`):
   `queue-readonly` — allowlist `read`/`glob`/`grep` и MCP-инструментов
   `mcp-kb_search_docs`, `mcp-kb_get_doc`, `mcp-kb_list_docs`,

@@ -3,7 +3,7 @@
   "mcp": {
     "mcp-kb": {
       "type": "local",
-      "command": ["node", "E:/info-main/00-Общее/tools/mcp-kb-server.mjs"],
+      "command": ["node", "D:/info-main/00-Общее/tools/mcp-kb-server.mjs"],
       "enabled": true
     }
   },

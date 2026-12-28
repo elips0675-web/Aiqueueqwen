@@ -19,7 +19,7 @@ Hard rules:
 
 Analysis:
 1. Separate checkable claims (architecture, commands, limits, risks) from general reasoning and filler.
-2. The only knowledge source is the local read-only MCP server `mcp-kb` (`E:\info-main\00-Общее\tools\mcp-kb-server.mjs`, `mcp` block in `opencode.jsonc`). If it is connected, use its tools `search_docs`, `get_doc`, `list_docs` (and `related_docs`, `check_project` if needed) to check contradictions and duplicates. If the server is not connected or its tools are unavailable, write exactly «поиск по базе не вызывался» and do not guess paths or content.
+2. The only knowledge source is the local read-only MCP server `mcp-kb` (`D:/info-main/00-Общее/tools/mcp-kb-server.mjs`, `mcp` block in `opencode.jsonc`). If it is connected, use its tools `search_docs`, `get_doc`, `list_docs` (and `related_docs`, `check_project` if needed) to check contradictions and duplicates. If the server is not connected or its tools are unavailable, write exactly «поиск по базе не вызывался» and do not guess paths or content.
 3. Choose exactly one verdict:
    - ПРИНЯТЬ — claims are concrete, consistent, and need no clarification.
    - УТОЧНИТЬ — useful idea, but facts, boundaries, checks, or disputed points are missing.
@@ -49,7 +49,7 @@ Output format (no text before ===VERDICT=== or after ===END===):
   "mcp": {
     "mcp-kb": {
       "type": "local",
-      "command": ["node", "E:/info-main/00-Общее/tools/mcp-kb-server.mjs"],
+      "command": ["node", "D:/info-main/00-Общее/tools/mcp-kb-server.mjs"],
       "enabled": true
     }
   },

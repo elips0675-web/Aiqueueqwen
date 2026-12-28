@@ -23,14 +23,14 @@
       "bytes": 78027,
       "lines": 807,
       "bom": false,
-      "sha256": "4b686bef70482c125f68ef3a0dde441f5ec11d17eb97682c835e2ccb6b4ad429"
+      "sha256": "76da4f063b43b55f143245e30d7b047ee1cd376116f2faf53501ec046b63362f"
     },
     {
       "path": "agent-prompt.txt",
       "bytes": 2478,
       "lines": 32,
       "bom": false,
-      "sha256": "3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f"
+      "sha256": "08fe80e33bceb8009a834a980d3295a21e3d684d5319fa88bbf3767c616112c7"
     },
     {
       "path": "feed.ps1",
@@ -58,7 +58,7 @@
       "bytes": 4702,
       "lines": 64,
       "bom": false,
-      "sha256": "597589855c0e9b2e216825a794bf7e8d41b6d2768120b434f38798f7ac7678b0"
+      "sha256": "eb55c61ee6e344994a2375363a3a4f6170eed04c8848e44ef8a45d5fd8c996ab"
     },
     {
       "path": "start-ui.cmd",
@@ -230,7 +230,7 @@
       "documents": 0,
       "chars": 3684,
       "tokens": 1160,
-      "sha256": "81ae454104ee97bc7dbf148b355df0b366711ee474f4e312074d32e8dbc3ec0e"
+      "sha256": "6634d7a89d5d096482d19da2aa33cb4fe226d78a860783771bacf677ad754256"
     },
     {
       "file": "03-feed.txt",
@@ -254,7 +254,7 @@
       "documents": 2,
       "chars": 7090,
       "tokens": 2016,
-      "sha256": "3d09ac6a52e5bc8b78b95c30950ca7004810fd4009598b0392b648da50557ae1"
+      "sha256": "a22e17efeae8d96ce0282a8c5435ac028dbc405517d4ab782b5aa4a110ec0843"
     },
     {
       "file": "06-docs.txt",
@@ -262,7 +262,7 @@
       "documents": 4,
       "chars": 132245,
       "tokens": 46052,
-      "sha256": "84bffeeb6060589138917db547114608dcb36548c5b1abf6c57cf32a54f00e19"
+      "sha256": "a41a6967bd8ea4e829c751faffd7f2d295a78bc34733844da4efbd3a6e515452"
     },
     {
       "file": "ALL-IN-ONE.txt",
@@ -270,7 +270,7 @@
       "documents": 15,
       "chars": 659722,
       "tokens": 206756,
-      "sha256": "df051444d138a2be6c337f619ba98c07c0cb79ac0cf7b2f1ebe7adaed07a6ea1"
+      "sha256": "7bf59307f23eb92c6be3e86b2e2adf27f809bc0081335f86a2e19582784d5a5e"
     }
   ],
   "compactOutputs": [
@@ -296,7 +296,7 @@
       "documents": 6,
       "chars": 139277,
       "tokens": 48049,
-      "sha256": "f30e71ae24af3da69ca2928dd73886828ac0963ebf6ace7d8d5627b90ba187d4"
+      "sha256": "e5c30b13b00e707cb87a967a48e47aa61805d394003cc5a218e62f98f5e51eb7"
     }
   ],
   "readme": {
