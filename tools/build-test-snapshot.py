@@ -35,6 +35,8 @@ PROJECT_FILES = [
     "test-ui.py",
     "opencode.jsonc",
     "start-ui.cmd",
+    "start.cmd",
+    "doctor.cmd",
     "check.cmd",
     "ui.py",
     "round.py",
@@ -250,13 +252,13 @@ def build_structure() -> str:
         "- `01-context.txt` — контекст, архитектура, проверки, вопросы аудитору",
         "- `02-structure.txt` — этот файл",
         "- `03-feed.txt` — `feed.ps1` и автотест `test-feed.ps1`",
-        "- `04-ui.txt` — `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`",
+        "- `04-ui.txt` — `ui.py`, `start-ui.cmd`, `start.cmd`, `doctor.cmd`, `round.py`, `test-ui.py`, `check.cmd`",
         "- `05-agent-config.txt` — `agent-prompt.txt`, `opencode.jsonc`",
         "- `06-docs.txt` — `README.md`, `Что доделать.txt`, `Что сделано.txt`, `.gitignore`",
         "- `ALL-IN-ONE.txt` — всё одним файлом",
         "- `snapshot-manifest.json` — источники, исключения, покрытие, выходы и SHA-256",
         "- `compact/01-context.txt` — копия контекста",
-        "- `compact/02-code.txt` — `feed.ps1`, `test-feed.ps1`, `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`",
+        "- `compact/02-code.txt` — `feed.ps1`, `test-feed.ps1`, `ui.py`, `start-ui.cmd`, `start.cmd`, `doctor.cmd`, `round.py`, `test-ui.py`, `check.cmd`",
         "- `compact/03-config-docs.txt` — конфиг, промт и документация",
         "",
         "Runtime-папки и `state.tsv` в снимок не включены (только описание выше).",
@@ -271,7 +273,7 @@ def build_all_in_one(stamp: str, names: list[str], sources: dict[str, str]) -> s
         "",
         stamp,
         "",
-        "Внутри: контекст, структура, feed.ps1 и test-feed.ps1, ui.py + start-ui.cmd + round.py,"
+        "Внутри: контекст, структура, feed.ps1 и test-feed.ps1, ui.py + start-ui.cmd + start.cmd + doctor.cmd + round.py,"
         " agent-prompt.txt + opencode.jsonc, README.md + планы/журнал + .gitignore.",
         "Файлы разделены, чтобы каждый был понятен.",
         "",
@@ -315,7 +317,7 @@ def build_outputs() -> tuple[dict[str, str], dict]:
     )
     outputs["04-ui.txt"] = group_body(
         "Локальный веб-интерфейс и CLI раундов",
-        ["ui.py", "start-ui.cmd", "round.py", "test-ui.py", "check.cmd"], stamp,
+        ["ui.py", "start-ui.cmd", "start.cmd", "doctor.cmd", "round.py", "test-ui.py", "check.cmd"], stamp,
     )
     outputs["05-agent-config.txt"] = group_body(
         "Системный промт и конфиг OpenCode", ["agent-prompt.txt", "opencode.jsonc"], stamp,
@@ -339,8 +341,8 @@ def build_outputs() -> tuple[dict[str, str], dict]:
     # Компактный вариант: 3 файла
     outputs["compact/01-context.txt"] = outputs["01-context.txt"]
     outputs["compact/02-code.txt"] = group_body(
-        "Компакт: код очереди (feed.ps1, test-feed.ps1, ui.py, start-ui.cmd, round.py, test-ui.py, check.cmd)",
-        ["feed.ps1", "test-feed.ps1", "ui.py", "start-ui.cmd", "round.py", "test-ui.py", "check.cmd"], stamp,
+        "Компакт: код очереди (feed.ps1, test-feed.ps1, ui.py, start-ui.cmd, start.cmd, doctor.cmd, round.py, test-ui.py, check.cmd)",
+        ["feed.ps1", "test-feed.ps1", "ui.py", "start-ui.cmd", "start.cmd", "doctor.cmd", "round.py", "test-ui.py", "check.cmd"], stamp,
     )
     outputs["compact/03-config-docs.txt"] = group_body(
         "Компакт: конфиг, промт и документация",
@@ -352,7 +354,7 @@ def build_outputs() -> tuple[dict[str, str], dict]:
     slice_docs = {
         "02-structure.txt": 0,
         "03-feed.txt": 2,
-        "04-ui.txt": 5,
+        "04-ui.txt": 7,
         "05-agent-config.txt": 2,
         "06-docs.txt": 4,
     }
@@ -365,7 +367,7 @@ def build_outputs() -> tuple[dict[str, str], dict]:
         output_entry(name, "compact", outputs[name], docs)
         for name, docs in [
             ("compact/01-context.txt", None),
-            ("compact/02-code.txt", 7),
+            ("compact/02-code.txt", 9),
             ("compact/03-config-docs.txt", 6),
         ]
     ]
@@ -373,7 +375,7 @@ def build_outputs() -> tuple[dict[str, str], dict]:
     in_slices = set()
     for files in [
         ["feed.ps1", "test-feed.ps1"],
-        ["ui.py", "start-ui.cmd", "round.py", "test-ui.py", "check.cmd"],
+        ["ui.py", "start-ui.cmd", "start.cmd", "doctor.cmd", "round.py", "test-ui.py", "check.cmd"],
         ["agent-prompt.txt", "opencode.jsonc"],
         ["README.md", "Что доделать.txt", "Что сделано.txt", ".gitignore"],
     ]:

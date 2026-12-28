@@ -2,9 +2,11 @@
 
 Срез: 28.12.2026.
 
-Состав (5):
+Состав (7):
 - `ui.py`
 - `start-ui.cmd`
+- `start.cmd`
+- `doctor.cmd`
 - `round.py`
 - `test-ui.py`
 - `check.cmd`
@@ -138,6 +140,7 @@ function cleanPastedText(raw, stats){
 function clearBody(){
   const el = document.getElementById('body');
   el.value = '';
+  if (el.dispatchEvent) el.dispatchEvent(new Event('input'));
   el.focus();
 }
 
@@ -157,6 +160,7 @@ async function pasteFromClipboard(){
     return;
   }
   body.value = text;
+  if (body.dispatchEvent) body.dispatchEvent(new Event('input'));
   body.focus();
   __NOTE__('Вставлено из буфера: ' + text.length + ' симв., удалено служебных строк: ' + stats.removedServiceLines + '.');
 }
@@ -255,6 +259,8 @@ HTML_ARCHIVE = """<!doctype html>
   pre{background:#f4f5f7;border-radius:7px;padding:10px;margin:8px 0 0;
     white-space:pre-wrap;word-break:break-word;font-size:12.5px;
     max-height:340px;overflow:auto}
+  .pre-wrap{position:relative}
+  .pre-copy{position:absolute;top:6px;right:6px;padding:2px 8px;font-size:11px}
   .tree{font-size:12px;color:var(--muted);margin:0 0 8px;font-family:ui-monospace,Consolas,monospace}
 </style>
 </head>
@@ -263,6 +269,7 @@ HTML_ARCHIVE = """<!doctype html>
 <header>
   <h1>Очередь <code>D:\\ai-queue</code> — архив разборов</h1>
   <p class="sub">Структура: <code>Анализ\\&lt;ДДММГГ&gt;\\Проекты\\&lt;проект&gt;\\{Вход, Вердикт opencode\\&lt;N&gt;, Промты гугл, Анализ ИИ чатов\\Анализ &lt;модель&gt;\\&lt;N&gt;}\\</code>. Данные читаются из реальных файлов. <a href="/queue">Очередь и state.tsv →</a></p>
+  <div id="health-bar" class="sub"></div>
 </header>
 
 <section class="composer">
@@ -288,6 +295,7 @@ HTML_ARCHIVE = """<!doctype html>
       <input id="auto-rounds" type="number" min="1" max="20" value="1" style="width:90px">
     </label>
   </div>
+  <div id="path-preview" class="muted"></div>
   <div class="row">
     <button type="button" onclick="pasteFromClipboard()">Вставить из буфера</button>
     <button type="button" onclick="clearBody()">Очистить</button>
@@ -418,6 +426,7 @@ let DATA = [];
 let PROJECTS = [];
 let DATES = [];
 let pollTimer = null;
+let ROUND_TOUCHED = false;
 // Полные тексты строк подгружаются по требованию (/api/archive/detail):
 // таблица рисуется из облегчённого /api/archive?light=1.
 let DETAIL_CACHE = {};
@@ -508,7 +517,9 @@ function dialogRender(s){
   }
   let chunk = '';
   for (let i = DLG_RENDERED; i < hist.length; i++) chunk += dialogEntryText(hist[i]);
+  const nearBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 32;
   if (chunk) el.textContent += chunk;
+  if (chunk && nearBottom) el.scrollTop = el.scrollHeight;
   DLG_RENDERED = hist.length;
 }
 
@@ -602,6 +613,26 @@ function fillFilters(){
   fd.value = DATES.some(d => d.key === oldD) ? oldD : '';
 }
 
+async function loadHealth(){
+  const el = document.getElementById('health-bar');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/health');
+    const h = await r.json();
+    if (!r.ok) throw new Error(h.message || 'HTTP ' + r.status);
+    const cdp = h.cdpReachable ? 'OK' : (h.cdpConfigured ? 'недоступен' : 'не настроен');
+    el.textContent = [
+      'OpenCode CLI: ' + (h.opencode ? 'OK' : 'нет'),
+      'agent-prompt: ' + (h.agentPrompt ? 'OK' : 'нет'),
+      'CDP: ' + cdp,
+      'задача: ' + (h.jobRunning ? 'идёт' : 'нет') + (h.jobQueued ? ' (в очереди: ' + h.jobQueued + ')' : ''),
+      'диалог: ' + (h.dialogRunning ? 'идёт' : 'нет')
+    ].join(' · ');
+  } catch (e) {
+    el.textContent = 'Состояние: ' + e.message;
+  }
+}
+
 async function loadArchive(){
   try {
     const r = await fetch('/api/archive?light=1');
@@ -614,6 +645,8 @@ async function loadArchive(){
     fillProjectSelect();
     fillFilters();
     render();
+    if (typeof suggestNextRound === 'function') suggestNextRound();
+    if (typeof loadHealth === 'function') loadHealth();
   } catch (e) {
     DATA = []; render();
     setMsg(e.message);
@@ -637,17 +670,19 @@ async function fullRow(i){
 function render(){
   const fp = document.getElementById('f-project').value;
   const fd = document.getElementById('f-date').value;
-  const rows = DATA.filter(r => (!fp || r.project === fp) && (!fd || r.dateKey === fd));
-  document.getElementById('count').textContent = `строк: ${rows.length} из ${DATA.length}`;
+  const pairs = [];
+  DATA.forEach((r, idx) => {
+    if ((!fp || r.project === fp) && (!fd || r.dateKey === fd)) pairs.push({r, idx});
+  });
+  document.getElementById('count').textContent = `строк: ${pairs.length} из ${DATA.length}`;
   const tb = document.getElementById('rows');
   tb.innerHTML = '';
-  if (!rows.length){
+  if (!pairs.length){
     tb.innerHTML = `<tr><td colspan="8" class="empty" style="padding:22px">${DATA.length ? 'Нет записей под фильтр' : 'В архиве пока нет файлов. Добавьте .txt через форму выше.'}</td></tr>`;
     return;
   }
-  rows.forEach(r => {
+  pairs.forEach(({r, idx}) => {
     const tr = document.createElement('tr');
-    const idx = DATA.indexOf(r);
     tr.insertAdjacentHTML('beforeend', `
       <td>
         <button class="proj-btn" onclick="openDetail(${idx})">${esc(r.project)}</button>
@@ -681,10 +716,36 @@ function render(){
   });
 }
 
+function attachPreCopyButtons(container){
+  if (!container || !container.querySelectorAll) return;
+  container.querySelectorAll('pre').forEach(p => {
+    if (p.parentNode && p.parentNode.classList && p.parentNode.classList.contains('pre-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'pre-wrap';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pre-copy';
+    btn.textContent = 'Копировать';
+    btn.addEventListener('click', () => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(p.textContent || '');
+      }
+    });
+    p.parentNode.insertBefore(wrap, p);
+    wrap.appendChild(p);
+    wrap.appendChild(btn);
+  });
+}
+
 const modal = document.getElementById('modal');
 const modalTitle = document.getElementById('modal-title');
 const modalBody = document.getElementById('modal-body');
-function showModal(title, html){ modalTitle.textContent = title; modalBody.innerHTML = html; modal.classList.remove('hidden'); }
+function showModal(title, html){
+  modalTitle.textContent = title;
+  modalBody.innerHTML = html;
+  attachPreCopyButtons(modalBody);
+  modal.classList.remove('hidden');
+}
 function closeModal(){ modal.classList.add('hidden'); }
 function archiveRoot(r){ return `Анализ\\\\${r.dateKey}\\\\Проекты\\\\${r.project}`; }
 
@@ -773,9 +834,19 @@ async function postJson(url, payload){
       body: JSON.stringify(payload || {})
     });
     const data = await r.json();
+    if (r.status === 409 && data && data.conflict && !(payload && payload.overwrite)) {
+      if (confirm((data.message || 'Файл уже существует и отличается.') + '\\nПерезаписать?')) {
+        return await postJson(url, Object.assign({}, payload || {}, {overwrite: true}));
+      }
+      setMsg('Перезапись отменена.');
+      return;
+    }
     if (!r.ok) {
       setMsg(data.message || `HTTP ${r.status}`);
       return;
+    }
+    if (['/api/archive/save', '/api/save', '/api/round/prompt', '/api/round/analysis', '/api/round/next'].indexOf(url) >= 0) {
+      if (typeof clearDraft === 'function') clearDraft();
     }
     setMsg(data.message || JSON.stringify(data, null, 2));
     if (data.job_id) {
@@ -858,6 +929,69 @@ function roundForm(){
     text: document.getElementById('body').value
   };
 }
+function normBaseClient(raw, fallback){
+  let s = String(raw == null ? '' : raw).trim() || String(fallback || '');
+  s = s.replace(/\\.txt$/i, '').trim();
+  return s || '1';
+}
+function suggestNextRound(){
+  if (!ROUND_TOUCHED){
+    const projEl = document.getElementById('project');
+    const proj = projEl ? projEl.value : '';
+    let maxR = 0;
+    (DATA || []).forEach(r => {
+      if (r.project === proj && r.round && Number(r.round) > maxR) maxR = Number(r.round);
+    });
+    const roundEl = document.getElementById('round');
+    if (roundEl) roundEl.value = String(maxR + 1);
+  }
+  updatePathPreview();
+  if (typeof restoreDraft === 'function') restoreDraft();
+}
+function updatePathPreview(){
+  const el = document.getElementById('path-preview');
+  if (!el) return;
+  const projEl = document.getElementById('project');
+  const roundEl = document.getElementById('round');
+  const baseEl = document.getElementById('base');
+  const modelEl = document.getElementById('model');
+  const proj = (projEl && projEl.value) || 'Ai queue';
+  const rno = (roundEl && roundEl.value) || '1';
+  const base = normBaseClient(baseEl && baseEl.value, rno);
+  const m = (MODELS.find(x => x.key === (modelEl && modelEl.value)) || MODELS[0] || {folder: ''});
+  const bs = String.fromCharCode(92);
+  el.textContent =
+    'Промт: Анализ' + bs + '<ДДММГГ>' + bs + 'Проекты' + bs + proj + bs + 'Промты гугл' + bs + rno + bs + base + '.txt · ' +
+    'Анализ: Анализ' + bs + '<ДДММГГ>' + bs + 'Проекты' + bs + proj + bs + 'Анализ ИИ чатов' + bs + m.folder + bs + rno + bs + base + '.txt';
+}
+function draftKey(){
+  const pEl = document.getElementById('project');
+  const rEl = document.getElementById('round');
+  const bEl = document.getElementById('base');
+  const p = (pEl && pEl.value) || '';
+  const r = (rEl && rEl.value) || '';
+  const b = normBaseClient(bEl && bEl.value, r);
+  return 'ai-queue:draft:' + p + '|' + r + '|' + b;
+}
+function saveDraft(){
+  try {
+    const el = document.getElementById('body');
+    if (!el) return;
+    if (el.value) localStorage.setItem(draftKey(), el.value);
+    else localStorage.removeItem(draftKey());
+  } catch (e) {}
+}
+function restoreDraft(){
+  try {
+    const el = document.getElementById('body');
+    if (!el || el.value) return;
+    const saved = localStorage.getItem(draftKey());
+    if (saved) el.value = saved;
+  } catch (e) {}
+}
+function clearDraft(){
+  try { localStorage.removeItem(draftKey()); } catch (e) {}
+}
 function saveRoundPrompt(run){
   const f = roundForm();
   postJson('/api/round/prompt', {
@@ -917,6 +1051,38 @@ async function copyPrompt(i){
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+(function bindArchiveForm(){
+  const proj = document.getElementById('project');
+  if (proj) {
+    const onProj = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    proj.addEventListener('input', onProj);
+    proj.addEventListener('change', onProj);
+  }
+  const rnd = document.getElementById('round');
+  if (rnd) {
+    const onRound = () => { ROUND_TOUCHED = true; updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    rnd.addEventListener('input', onRound);
+    rnd.addEventListener('change', onRound);
+  }
+  ['base', 'model'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const onField = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    el.addEventListener('input', onField);
+    el.addEventListener('change', onField);
+  });
+  const bodyEl = document.getElementById('body');
+  if (bodyEl) bodyEl.addEventListener('input', saveDraft);
+})();
+window.addEventListener('beforeunload', e => {
+  const body = document.getElementById('body');
+  const dirty = !!(body && body.value.trim());
+  const busy = (pollTimer !== null) || !!(DLG_LAST && DLG_LAST.running);
+  if (dirty || busy) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 loadArchive();
 </script>
 </body>
@@ -1173,6 +1339,7 @@ def parse_round_no(raw) -> int:
 
 def sanitize_base(raw, default="") -> str:
     s = str(raw if raw is not None else "").strip() or str(default or "")
+    s = re.sub(r"\.txt$", "", s, flags=re.IGNORECASE).strip()
     s = re.sub(r"[^0-9A-Za-zА-Яа-яЁё._-]+", "-", s).strip(" .-")
     return avoid_reserved(s[:80].strip(" .-"))
 
@@ -1232,6 +1399,15 @@ def round_artifact_paths(proj_dir: Path, round_no, base: str):
                     log = lf
                     break
     return verdict, prompt, log
+
+
+def _round_sha_path(proj_dir: Path, round_no: int, base: str) -> Path:
+    return proj_dir / "Вердикт opencode" / str(int(round_no)) / (base + ".input.sha256")
+
+
+def _round_input_sha256(proj_dir: Path, round_no: int, base: str) -> str:
+    prompt_path = proj_dir / "Промты гугл" / str(round_no) / (base + ".txt")
+    return hashlib.sha256(prompt_path.read_bytes()).hexdigest()
 
 
 def round_result(project: str, date_key, round_no, base: str, only_file: str = "") -> dict:
@@ -1435,7 +1611,23 @@ def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
     return job_id, ""
 
 
-def save_round_prompt(project, date_key, round_no, base, text, run=False):
+def _write_round_file(target: Path, content: str, overwrite: bool = False):
+    """Записать файл раунда: одинаковый текст идемпотентен, другой без
+    overwrite — конфликт (409). Возвращает (written, conflict)."""
+    payload = content + "\n"
+    with SAVE_LOCK:
+        if target.is_file():
+            existing = read_text(target)
+            if existing is not None and existing.strip() == content.strip():
+                return False, False
+            if not overwrite:
+                return False, True
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, payload)
+        return True, False
+
+
+def save_round_prompt(project, date_key, round_no, base, text, run=False, overwrite=False):
     content = str(text or "").strip()
     if not content:
         raise ValueError("Пустой текст")
@@ -1446,17 +1638,21 @@ def save_round_prompt(project, date_key, round_no, base, text, run=False):
     proj_dir = resolve_project_dir(project, date_key)
     dk = project_date_key(proj_dir)
     target = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
-    with SAVE_LOCK:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(target, content + "\n")
     info = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b, "path": rel_path(target)}
+    _written, conflict = _write_round_file(target, content, overwrite=bool(overwrite))
+    if conflict:
+        return 409, {
+            "conflict": True,
+            "message": f"Файл уже существует и отличается: {rel_path(target)}. Подтвердите перезапись.",
+            **info,
+        }
     if run:
         code, result = start_round_run(proj_dir.name, dk, n, b)
         return code, {**info, **result}
     return 200, {"message": f"Сохранено: {rel_path(target)}", **info}
 
 
-def save_round_analysis(project, date_key, round_no, base, model, text):
+def save_round_analysis(project, date_key, round_no, base, model, text, overwrite=False):
     content = str(text or "").strip()
     if not content:
         raise ValueError("Пустой текст")
@@ -1473,17 +1669,21 @@ def save_round_analysis(project, date_key, round_no, base, model, text):
     # С раундом — в подпапку <N>, иначе тот же base в следующем раунде
     # молча перезаписал бы анализ предыдущего.
     target = chat_dir / str(n) / (b + ".txt") if n is not None else chat_dir / (b + ".txt")
-    with SAVE_LOCK:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(target, content + "\n")
-    return 200, {
-        "message": f"Сохранено: {rel_path(target)}",
+    info = {
         "project": proj_dir.name,
         "dateKey": project_date_key(proj_dir),
         "round": n,
         "base": b,
         "path": rel_path(target),
     }
+    _written, conflict = _write_round_file(target, content, overwrite=bool(overwrite))
+    if conflict:
+        return 409, {
+            "conflict": True,
+            "message": f"Файл уже существует и отличается: {rel_path(target)}. Подтвердите перезапись.",
+            **info,
+        }
+    return 200, {"message": f"Сохранено: {rel_path(target)}", **info}
 
 
 def _round_prompt_content(proj_dir: Path, n: int, b: str) -> str:
@@ -1682,7 +1882,11 @@ def _run_auto_job(entry):
             _ = _round_prompt_content(proj_dir, cur_round, cur_base)
             res = round_result(project, dk, cur_round, cur_base)
             started_oc = False
-            if not res.get("verdict"):
+            input_sha = _round_input_sha256(proj_dir, cur_round, cur_base)
+            sha_file = _round_sha_path(proj_dir, cur_round, cur_base)
+            saved_sha = (read_text(sha_file) or "").strip().lower() if sha_file.is_file() else ""
+            need_opencode = (not res.get("verdict")) or (saved_sha != input_sha)
+            if need_opencode:
                 lines.append(f"Раунд {cur_round} ({cur_base}): запуск OpenCode...")
                 content = _round_prompt_content(proj_dir, cur_round, cur_base)
                 fname = _round_inbox_add(proj_dir, dk, cur_round, cur_base, content)
@@ -1695,8 +1899,14 @@ def _run_auto_job(entry):
                     raise RuntimeError(
                         f"OpenCode не завершил раунд {cur_round}: {first_line(feed_out) or 'нет вывода'}"
                     )
+                if res.get("verdict"):
+                    with SAVE_LOCK:
+                        sha_file.parent.mkdir(parents=True, exist_ok=True)
+                        atomic_write(sha_file, input_sha + "\n")
             else:
-                lines.append(f"Раунд {cur_round} ({cur_base}): вердикт уже есть — OpenCode пропущен.")
+                lines.append(
+                    f"Раунд {cur_round} ({cur_base}): вердикт актуален по SHA-256 — OpenCode пропущен."
+                )
             last_res = res
             verdict = str(res.get("verdict") or "").strip()
             if not verdict:
@@ -2111,6 +2321,9 @@ def dialog_project_context() -> str:
 DIALOG_GOOGLE_JUNK_RES = (
     re.compile(r"Используйте код с осторожностью", re.IGNORECASE),
     re.compile(r"Use code with caution", re.IGNORECASE),
+    re.compile(r"^\s*Ответ в режиме ИИ,\s*исходный запрос\s*:", re.IGNORECASE),
+    re.compile(r"^\s*\[(?:Начало|Конец) выделения\]\s*$", re.IGNORECASE),
+    re.compile(r"^\s*Ещё\s+\d+\s*$", re.IGNORECASE),
     re.compile(r"^\s*\[(?:browse|browser|tools?\.browse|tool|mcp)[^\]]*\]", re.IGNORECASE),
     re.compile(r"^\s*(?:tools?\.)?(?:browse|browser|tool|mcp)\s*[:>]", re.IGNORECASE),
     re.compile(r"^\s*(?:tools?\.)?(?:browse|browser)(?:\.[A-Za-z_][\w.]*)+", re.IGNORECASE),
@@ -2118,6 +2331,7 @@ DIALOG_GOOGLE_JUNK_RES = (
     re.compile(r"^\s*\[\d{1,2}:\d{2}:\d{2}\]"),
     re.compile(r"^\s*\d{1,3}(?:\.\d{1,3}){3}\s+-\s+-\s+\[[^\]]+\]\s+\""),
 )
+DIALOG_GOOGLE_SOURCES_RE = re.compile(r"^\s*(?:Источники|Sources)\s*:?\s*$", re.IGNORECASE)
 
 
 def dialog_clean_text(who: str, text: str) -> str:
@@ -2128,6 +2342,8 @@ def dialog_clean_text(who: str, text: str) -> str:
     for line in raw.split("\n"):
         if any(rx.search(line) for rx in DIALOG_GOOGLE_JUNK_RES):
             continue
+        if DIALOG_GOOGLE_SOURCES_RE.match(line) and any(x.strip() for x in kept):
+            break
         kept.append(line.rstrip())
     cleaned = "\n".join(kept)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
@@ -2489,15 +2705,15 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
                     or "прежде чем перейти" in low_text):
                 return False, "", "Google запросил капчу или подтверждение согласия"
             now = time.monotonic()
-            if len(answer_text.strip()) >= 20:
-                # Два замера подряд с интервалом >= 1.0 с совпадают.
-                if stable_text is not None and answer_text == stable_text and now - stable_at >= 1.0:
-                    cleaned = dialog_clean_text("google", answer_text)
-                    if not cleaned:
-                        return False, "", "пустой ответ Google AI Mode после очистки служебных строк"
-                    return True, cleaned, ""
-                if stable_text is None or answer_text != stable_text:
-                    stable_text = answer_text
+            cleaned_candidate = dialog_clean_text("google", answer_text)
+            if len(cleaned_candidate) >= 20:
+                # Два замера подряд с интервалом >= 1.0 с совпадают; порог
+                # считается по очищенному тексту, чтобы эхо-шапка запроса не
+                # засчиталась за ответ.
+                if stable_text is not None and cleaned_candidate == stable_text and now - stable_at >= 1.0:
+                    return True, cleaned_candidate, ""
+                if stable_text is None or cleaned_candidate != stable_text:
+                    stable_text = cleaned_candidate
                     stable_at = now
             else:
                 stable_text = None
@@ -2601,6 +2817,29 @@ def dialog_status_accepts(text) -> bool:
     return token.startswith("ПРИНЯТЬ") or token.startswith("ACCEPT")
 
 
+def dialog_google_cdp_query(question: str, history, max_len: int = DIALOG_GOOGLE_QUESTION_MAX):
+    """Текст запроса для CDP-хода google: вопрос + краткая сводка последних
+    успешных ходов (без файлов и контекста проекта). При усечении возвращает
+    явную пометку для ошибки и лога хода."""
+    parts = [str(question or "").strip()]
+    recent_ok = [h for h in (history or []) if h.get("ok")][-2:]
+    if recent_ok:
+        snippets = []
+        for h in recent_ok:
+            label = h.get("label") or h.get("who") or ""
+            line = first_line(h.get("text") or "")[:180]
+            if line:
+                snippets.append(f"{label}: {line}")
+        if snippets:
+            parts.append("Контекст: " + "; ".join(snippets))
+    full = "\n".join(p for p in parts if p).strip()
+    note = ""
+    if len(full) > max_len:
+        full = full[:max_len]
+        note = f"[усечено до {max_len} симв. для URL Google AI Mode]"
+    return full, note
+
+
 def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
                 model=None, context_text: str = ""):
     """Один ход: вернёт (ok, text, error). Промт уходит через --file из %TEMP%."""
@@ -2622,19 +2861,25 @@ def dialog_turn(who: str, question: str, history, timeout=None, turn_no=0,
         # Штатный finally-лог хода сохраняется (agent=chrome-cdp).
         agent = "chrome-cdp"
         model = cdp_env
+        cdp_query, trunc_note = dialog_google_cdp_query(
+            question, history, max_len=DIALOG_GOOGLE_QUESTION_MAX,
+        )
+        prompt = cdp_query + (("\n" + trunc_note) if trunc_note else "")
+        trunc_suffix = (" " + trunc_note) if trunc_note else ""
+        error_msg = trunc_note
         try:
             if dialog_stop_requested():
-                error_msg = "остановлено вручную"
+                error_msg = ("остановлено вручную" + trunc_suffix).strip()
                 return False, "", error_msg
             ok_cdp, text_cdp, err_cdp = dialog_google_cdp_turn(
-                question, timeout=limit)
+                cdp_query, timeout=limit)
             if ok_cdp:
                 exit_code = 0
                 out = text_cdp
-                return True, text_cdp, ""
+                return True, text_cdp, trunc_note
             exit_code = "cdp_error"
             err = err_cdp
-            error_msg = err_cdp
+            error_msg = (err_cdp + trunc_suffix).strip()
             return False, "", error_msg
         finally:
             write_dialog_log(
@@ -3436,7 +3681,9 @@ def save_archive(project: str, slug: str, text: str, run: bool):
         atomic_write(INBOX / fname, content + "\n")
     prefix = f"Создан Анализ\\{date_key}\\Проекты\\{project}\\Вход\\{fname}\n"
     if run:
-        job_id, busy = start_background_job(sync_only=False, prefix=prefix)
+        job_id, busy = start_background_job(
+            sync_only=False, prefix=prefix, only_file=fname,
+        )
         if job_id is None:
             # Симметрично start_round_run: копия в inbox не должна лежать
             # необработанной; архивная копия в Вход\ остаётся.
@@ -3539,6 +3786,32 @@ def export_quarantine(project, date_key, round_no, base, confirmed: bool):
     }
 
 
+def health_payload() -> dict:
+    cdp_raw = (os.environ.get(DIALOG_GOOGLE_CDP_ENV) or "").strip()
+    cdp_ok, cdp_base, cdp_err = dialog_cdp_base_ok(cdp_raw) if cdp_raw else (False, "", "не задан")
+    cdp_alive = False
+    if cdp_ok:
+        try:
+            st, _body = _cdp_http(cdp_base + "/json/version", method="GET", timeout=1.5)
+            cdp_alive = (st == 200)
+        except (OSError, urllib.error.URLError):
+            cdp_alive = False
+    with JOB_LOCK:
+        job_running = bool(CURRENT_JOB["running"])
+        job_queued = len(JOB_QUEUE)
+    return {
+        "opencode": bool(resolve_opencode()),
+        "agentPrompt": (ROOT / "agent-prompt.txt").is_file(),
+        "cdpConfigured": cdp_ok,
+        "cdpReachable": cdp_alive,
+        "cdpUrl": cdp_base if cdp_ok else "",
+        "cdpError": "" if cdp_alive else cdp_err,
+        "jobRunning": job_running,
+        "jobQueued": job_queued,
+        "dialogRunning": dialog_is_running(),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         # P4.005: заголовки безопасности добавляются к каждому ответу
@@ -3588,6 +3861,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_html(HTML_QUEUE)
         elif parsed.path == "/api/state":
             self._send_json(200, read_state())
+        elif parsed.path == "/api/health":
+            self._send_json(200, health_payload())
         elif parsed.path == "/api/archive":
             qs = parse_qs(parsed.query)
 
@@ -3778,6 +4053,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("base") or payload.get("round"),
                     text,
                     bool(payload.get("run")),
+                    bool(payload.get("overwrite")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})
@@ -3796,6 +4072,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("base"),
                     payload.get("model"),
                     text,
+                    bool(payload.get("overwrite")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})
@@ -3916,6 +4193,74 @@ if exist "D:\ai-queue" (
 echo AI_QUEUE_ROOT=%AI_QUEUE_ROOT%
 python "%~dp0ui.py"
 endlocal
+
+
+===== FILE: start.cmd =====
+
+@echo off
+setlocal
+chcp 65001 >nul
+cd /d "%~dp0"
+
+if not defined AI_QUEUE_ROOT (
+    if exist "D:\ai-queue" (
+        set "AI_QUEUE_ROOT=D:\ai-queue"
+    ) else (
+        set "AI_QUEUE_ROOT=%~dp0"
+    )
+)
+if not defined DIALOG_GOOGLE_CDP_URL set "DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222"
+
+curl -fsS --max-time 2 "%DIALOG_GOOGLE_CDP_URL%/json/version" >nul 2>&1
+if errorlevel 1 (
+    start "" chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"
+)
+
+echo AI_QUEUE_ROOT=%AI_QUEUE_ROOT%
+echo DIALOG_GOOGLE_CDP_URL=%DIALOG_GOOGLE_CDP_URL%
+python "%~dp0ui.py"
+endlocal
+
+
+===== FILE: doctor.cmd =====
+
+@echo off
+setlocal EnableDelayedExpansion
+chcp 65001 >nul
+set "FAILS=0"
+if not defined AI_QUEUE_ROOT set "AI_QUEUE_ROOT=%~dp0"
+if not defined DIALOG_GOOGLE_CDP_URL set "DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222"
+
+for %%F in (feed.ps1 agent-prompt.txt opencode.jsonc ui.py round.py) do (
+    if exist "%AI_QUEUE_ROOT%\%%F" (
+        echo [OK] %%F
+    ) else (
+        echo [FAIL] missing %%F in %AI_QUEUE_ROOT%
+        set /a FAILS+=1
+    )
+)
+for %%T in (python node opencode) do (
+    where %%T >nul 2>&1
+    if errorlevel 1 (
+        echo [FAIL] %%T not found in PATH
+        set /a FAILS+=1
+    ) else (
+        echo [OK] %%T found
+    )
+)
+if exist "%TEMP%\chrome-aimode" (
+    echo [OK] Chrome profile %TEMP%\chrome-aimode
+) else (
+    echo [WARN] Chrome profile %TEMP%\chrome-aimode not created yet
+)
+curl -fsS --max-time 2 "%DIALOG_GOOGLE_CDP_URL%/json/version" >nul 2>&1
+if errorlevel 1 (
+    echo [WARN] CDP %DIALOG_GOOGLE_CDP_URL% unreachable
+) else (
+    echo [OK] CDP %DIALOG_GOOGLE_CDP_URL% reachable
+)
+if !FAILS! gtr 0 exit /b 1
+exit /b 0
 
 
 ===== FILE: round.py =====
@@ -5889,8 +6234,133 @@ if ((txt.match(/текст-хода-1/g) || []).length !== 1 || (txt.match(/те
 if (!stEl.textContent.includes('Стоп: лимит ходов')) throw new Error('status: ' + stEl.textContent);
 console.log('INCREMENTAL_OK');
 '''
+            part_draft = archive_html[archive_html.index("function normBaseClient"):
+                                      archive_html.index("function saveRoundPrompt")]
+            part_copy = archive_html[archive_html.index("function attachPreCopyButtons"):
+                                     archive_html.index("const modal = document.getElementById('modal')")]
+            part_scroll = archive_html[archive_html.index("function dialogEntryText"):
+                                       archive_html.index("async function dialogRefresh")]
+            draft_js = r'''
+const els = {
+  project: {value: 'P'}, round: {value: '1'}, base: {value: 'note.txt'},
+  model: {value: 'qwen'}, body: {value: ''}, 'path-preview': {textContent: ''}
+};
+global.document = {getElementById: id => els[id] || null};
+const store = {};
+global.localStorage = {
+  getItem: k => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: k => { delete store[k]; }
+};
+const MODELS = [{key: 'qwen', folder: 'Анализ qwen'}];
+let DATA = [{project: 'P', round: 3}, {project: 'P', round: 5}, {project: 'Other', round: 9}];
+let ROUND_TOUCHED = false;
+''' + part_draft + r'''
+if (draftKey() !== 'ai-queue:draft:P|1|note') throw new Error('draftKey: ' + draftKey());
+els.body.value = 'Черновик ответа';
+saveDraft();
+if (store['ai-queue:draft:P|1|note'] !== 'Черновик ответа') throw new Error('saveDraft');
+els.body.value = '';
+restoreDraft();
+if (els.body.value !== 'Черновик ответа') throw new Error('restoreDraft: ' + els.body.value);
+clearDraft();
+if (Object.keys(store).length !== 0) throw new Error('clearDraft');
+els.body.value = '';
+saveDraft();
+if (Object.keys(store).length !== 0) throw new Error('saveDraft empty must remove');
+els.round.value = '1';
+els.base.value = '1.TXT';
+suggestNextRound();
+if (els.round.value !== '6') throw new Error('suggestNextRound max+1: ' + els.round.value);
+const bs = String.fromCharCode(92);
+const wantPath = 'Промты гугл' + bs + '6' + bs + '1.txt';
+if (!els['path-preview'].textContent.includes(wantPath)
+    || !els['path-preview'].textContent.includes('Анализ qwen' + bs + '6' + bs + '1.txt'))
+  throw new Error('path-preview: ' + els['path-preview'].textContent);
+ROUND_TOUCHED = true;
+els.round.value = '7';
+suggestNextRound();
+if (els.round.value !== '7') throw new Error('ROUND_TOUCHED ignored');
+console.log('UX_HELPERS_OK');
+'''
+            copy_js = r'''
+let copied = null;
+Object.defineProperty(global, 'navigator', {
+  value: {clipboard: {writeText: t => { copied = t; }}},
+  configurable: true
+});
+function makeEl(tag){
+  const el = {tag, className: '', textContent: '', listeners: {}, children: [],
+    classList: {contains: c => el.className.split(/\s+/).includes(c)},
+    addEventListener: (ev, fn) => { el.listeners[ev] = fn; },
+    appendChild: c => {
+      if (c.parentNode && c.parentNode !== el && c.parentNode.children) {
+        const old = c.parentNode.children.indexOf(c);
+        if (old >= 0) c.parentNode.children.splice(old, 1);
+      }
+      el.children.push(c);
+      c.parentNode = el;
+    },
+    insertBefore: (n, ref) => {
+      if (n.parentNode && n.parentNode !== el && n.parentNode.children) {
+        const old = n.parentNode.children.indexOf(n);
+        if (old >= 0) n.parentNode.children.splice(old, 1);
+      }
+      const i = el.children.indexOf(ref);
+      el.children.splice(i < 0 ? el.children.length : i, 0, n);
+      n.parentNode = el;
+    }
+  };
+  return el;
+}
+global.document = {createElement: tag => makeEl(tag)};
+''' + part_copy + r'''
+const parent = makeEl('div');
+const pre = makeEl('pre');
+pre.textContent = 'Текст <pre> & "кавычки"';
+parent.children.push(pre);
+pre.parentNode = parent;
+const container = {querySelectorAll: () => [pre]};
+attachPreCopyButtons(container);
+if (parent.children.length !== 1 || parent.children[0].className !== 'pre-wrap')
+  throw new Error('pre-wrap not inserted');
+const wrap = parent.children[0];
+const btn = wrap.children.find(c => c.className === 'pre-copy');
+if (!btn || btn.textContent !== 'Копировать' || typeof btn.listeners.click !== 'function')
+  throw new Error('copy button missing');
+btn.listeners.click();
+if (copied !== pre.textContent) throw new Error('copied text mismatch: ' + copied);
+attachPreCopyButtons(container);
+if (parent.children.length !== 1) throw new Error('double wrap');
+console.log('COPY_OK');
+'''
+            scroll_js = r'''
+let DLG_LAST = null;
+let DLG_RENDERED = 0;
+const outEl = {textContent: '', scrollHeight: 1000, scrollTop: 0, clientHeight: 200};
+const stEl = {textContent: ''};
+global.document = {getElementById: id => id === 'dlg-out' ? outEl
+  : (id === 'dlg-status' ? stEl : null)};
+''' + part_scroll + r'''
+const mk = n => ({n: n, who: 'deepseek', label: 'deepseek flash', model: 'm', ok: true, text: 'т-' + n});
+dialogRender({partial: false, reset: true, running: true, question: 'q', turn: 1,
+              max_turns: 9, labels: ['x'], history: [mk(1)]});
+if (outEl.scrollTop !== 0) throw new Error('initial scroll jumped: ' + outEl.scrollTop);
+outEl.scrollTop = outEl.scrollHeight - outEl.clientHeight;
+dialogRender({partial: true, running: true, turn: 1, max_turns: 9,
+              labels: ['x'], history: [mk(2)]});
+if (outEl.scrollTop !== outEl.scrollHeight) throw new Error('bottom scroll: ' + outEl.scrollTop);
+outEl.scrollTop = 100;
+dialogRender({partial: true, running: true, turn: 1, max_turns: 9,
+              labels: ['x'], history: [mk(3)]});
+if (outEl.scrollTop !== 100) throw new Error('scrolled while reading: ' + outEl.scrollTop);
+console.log('SCROLL_OK');
+'''
             for hname, hsrc, marker in (("ui-export-harness.js", export_js, "EXPORT_OK"),
-                                        ("ui-render-harness.js", render_js, "INCREMENTAL_OK")):
+                                        ("ui-render-harness.js", render_js, "INCREMENTAL_OK"),
+                                        ("ui-draft-harness.js", draft_js, "UX_HELPERS_OK"),
+                                        ("ui-copy-harness.js", copy_js, "COPY_OK"),
+                                        ("ui-scroll-harness.js", scroll_js, "SCROLL_OK")):
                 hfile = dlg_log_dir / hname
                 hfile.write_text(hsrc, encoding="utf-8", newline="\n")
                 r_h = subprocess.run([node, str(hfile)], capture_output=True, text=True,
@@ -5942,6 +6412,118 @@ console.log('INCREMENTAL_OK');
                    f"лог хода без ROOT не содержит понятной ошибки: {miss_log_txt[:400]}")
         finally:
             shutil.rmtree(miss_log_dir, ignore_errors=True)
+
+        # 38. AQ-009/AQ-010/AQ-012: срез .txt, защита от молчаливой
+        # перезаписи (200/409/overwrite) и превью пути в форме архива
+        ok(ui.sanitize_base("note.txt") == "note",
+           f"AQ-009: sanitize_base('note.txt')={ui.sanitize_base('note.txt')!r}")
+        ok(ui.sanitize_base("1.TXT") == "1" and ui.sanitize_base("A.TxT") == "A",
+           "AQ-009: sanitize_base не срезает .txt без учёта регистра")
+        archive_html = ui.HTML_ARCHIVE
+        ok('id="path-preview"' in archive_html
+           and "function normBaseClient" in archive_html
+           and "function updatePathPreview" in archive_html
+           and "function suggestNextRound" in archive_html,
+           "AQ-012: в HTML_ARCHIVE нет #path-preview или JS-помощников")
+        st, data = req("POST", "/api/round/prompt", {
+            "project": "Round38", "round": 1, "base": "note.txt",
+            "text": "Первый текст раунда",
+        })
+        ok(st == 200 and data.get("base") == "note"
+           and data["path"].endswith("\\Промты гугл\\1\\note.txt")
+           and not data["path"].endswith(".txt.txt"),
+           f"AQ-009 prompt: {st} {data}")
+        p38 = tmp / "Анализ" / today / "Проекты" / "Round38" / "Промты гугл" / "1" / "note.txt"
+        ok(p38.is_file() and p38.read_text(encoding="utf-8").strip() == "Первый текст раунда",
+           "AQ-009: файл промта note.txt не создан или неверен")
+        st_same, data_same = req("POST", "/api/round/prompt", {
+            "project": "Round38", "round": 1, "base": "note.txt",
+            "text": "Первый текст раунда",
+        })
+        ok(st_same == 200, f"AQ-010: одинаковый текст должен быть 200: {st_same} {data_same}")
+        st_conf, data_conf = req("POST", "/api/round/prompt", {
+            "project": "Round38", "round": 1, "base": "note.txt",
+            "text": "Другой текст без подтверждения",
+        })
+        ok(st_conf == 409 and data_conf.get("conflict") is True
+           and "Подтвердите перезапись" in (data_conf.get("message") or ""),
+           f"AQ-010 prompt conflict: {st_conf} {data_conf}")
+        ok(p38.read_text(encoding="utf-8").strip() == "Первый текст раунда",
+           "AQ-010: файл изменён при 409 без overwrite")
+        st_ow, data_ow = req("POST", "/api/round/prompt", {
+            "project": "Round38", "round": 1, "base": "note.txt",
+            "text": "Перезаписанный текст", "overwrite": True,
+        })
+        ok(st_ow == 200 and p38.read_text(encoding="utf-8").strip() == "Перезаписанный текст",
+           f"AQ-010 prompt overwrite: {st_ow} {data_ow}")
+
+        st, da = req("POST", "/api/round/analysis", {
+            "project": "Round38", "round": 1, "base": "analyze.txt",
+            "model": "qwen", "text": "Анализ первый",
+        })
+        ok(st == 200 and da.get("base") == "analyze"
+           and da["path"].endswith("\\Анализ qwen\\1\\analyze.txt"),
+           f"AQ-009 analysis: {st} {da}")
+        a38 = (tmp / "Анализ" / today / "Проекты" / "Round38"
+               / "Анализ ИИ чатов" / "Анализ qwen" / "1" / "analyze.txt")
+        st_same, _ = req("POST", "/api/round/analysis", {
+            "project": "Round38", "round": 1, "base": "analyze.txt",
+            "model": "qwen", "text": "Анализ первый",
+        })
+        ok(st_same == 200 and a38.is_file(),
+           f"AQ-010 analysis: одинаковый текст должен быть 200: {st_same}")
+        st_conf, data_conf = req("POST", "/api/round/analysis", {
+            "project": "Round38", "round": 1, "base": "analyze.txt",
+            "model": "qwen", "text": "Другой анализ",
+        })
+        ok(st_conf == 409 and data_conf.get("conflict") is True
+           and a38.read_text(encoding="utf-8").strip() == "Анализ первый",
+           f"AQ-010 analysis conflict: {st_conf} {data_conf}")
+        st_ow, _ = req("POST", "/api/round/analysis", {
+            "project": "Round38", "round": 1, "base": "analyze.txt",
+            "model": "qwen", "text": "Другой анализ", "overwrite": True,
+        })
+        ok(st_ow == 200 and a38.read_text(encoding="utf-8").strip() == "Другой анализ",
+           f"AQ-010 analysis overwrite: {st_ow}")
+
+        node = shutil.which("node")
+        if node:
+            part_path = archive_html[archive_html.index("function normBaseClient"):
+                                     archive_html.index("function draftKey")]
+            path_js = r'''
+const els = {
+  project: {value: 'P'}, round: {value: '1'}, base: {value: 'note.txt'},
+  model: {value: 'qwen'}, body: {value: ''}, 'path-preview': {textContent: ''}
+};
+global.document = {getElementById: id => els[id] || null};
+const MODELS = [{key: 'deepseek', folder: 'Анализ deepseek'},
+                {key: 'qwen', folder: 'Анализ qwen'}];
+let DATA = [{project: 'P', round: 2}, {project: 'P', round: 5},
+            {project: 'Other', round: 9}];
+let ROUND_TOUCHED = false;
+function restoreDraft(){}
+''' + part_path + r'''
+if (normBaseClient('note.txt', '3') !== 'note') throw new Error('normBaseClient .txt');
+if (normBaseClient(' 1.TXT ', '9') !== '1') throw new Error('normBaseClient case');
+if (normBaseClient('', '4') !== '4') throw new Error('normBaseClient fallback');
+suggestNextRound();
+if (els.round.value !== '6') throw new Error('next round: ' + els.round.value);
+const bs = String.fromCharCode(92);
+if (!els['path-preview'].textContent.includes('Промты гугл' + bs + '6' + bs + 'note.txt')
+    || !els['path-preview'].textContent.includes('Анализ qwen' + bs + '6' + bs + 'note.txt'))
+  throw new Error('preview: ' + els['path-preview'].textContent);
+ROUND_TOUCHED = true;
+els.round.value = '1';
+suggestNextRound();
+if (els.round.value !== '1') throw new Error('touched round overwritten');
+console.log('PATH_OK');
+'''
+            hfile = dlg_log_dir / "ui-path-harness.js"
+            hfile.write_text(path_js, encoding="utf-8", newline="\n")
+            r_h = subprocess.run([node, str(hfile)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            ok(r_h.returncode == 0 and "PATH_OK" in r_h.stdout,
+               f"ui-path-harness.js: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
 
         # 36. P4.037: ход google напрямую через Chrome DevTools Protocol —
         # локальный mock CDP (HTTP + WebSocket RFC 6455) без интернета,
@@ -6021,6 +6603,25 @@ console.log('INCREMENTAL_OK');
             nav_text = ("Перейти к основному контенту\n"
                         "Справка по использованию специальных возможностей\n"
                         "Режим ИИ\nВсе\nКартинки\nВидео\nНовости\nЕщё\nВойти")
+            if cdp_state["mode"] == "echo":
+                header = ("Режим ИИ Google\n"
+                          "Ответ в режиме ИИ, исходный запрос: FIFO")
+                if cdp_state["polls"] <= 3:
+                    # Эхо-шапка запроса уже стабильна, но это не ответ:
+                    # после очистки служебных строк текста меньше порога.
+                    return {"url": "https://www.google.com/search?q=FIFO&udm=50",
+                            "text": nav_text + "\n" + header, "answer": header}
+                answer_text = (header + "\n"
+                               "FIFO: первый пришёл — первый ушёл.\n"
+                               "[Начало выделения]\n"
+                               "Стек: последний пришёл — первый ушёл.\n"
+                               "[Конец выделения]\n"
+                               "Ещё 2\n"
+                               "Источники:\n"
+                               "https://example.invalid/source")
+                return {"url": "https://www.google.com/search?q=FIFO&udm=50",
+                        "text": nav_text + "\n" + answer_text,
+                        "answer": answer_text}
             if cdp_state["polls"] <= 3:
                 # Шапка Google стабилизировалась раньше ответа: контейнер
                 # ответа AI Mode ещё пуст, это не готовый ход.
@@ -6111,6 +6712,15 @@ console.log('INCREMENTAL_OK');
                             resp = {"id": msg.get("id"), "result": {"result": {
                                 "type": "object", "value": _cdp_eval_page()}}}
                             _cdp_ws_send(conn, json.dumps(resp, ensure_ascii=False))
+                    return
+                if path == "/json/version":
+                    body = json.dumps({"Browser": "MockChrome/1.0",
+                                       "Protocol-Version": "1.3"}).encode("utf-8")
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"Content-Length: " + str(len(body)).encode("ascii")
+                        + b"\r\nConnection: close\r\n\r\n" + body
+                    )
                     return
                 if path.startswith("/json/new?"):
                     cdp_events["new"].append((method, path))
@@ -6488,6 +7098,210 @@ console.log('INCREMENTAL_OK');
             ok((tmp / "Анализ" / today / "Проекты" / "AutoCli"
                 / "Промты гугл" / "2" / "2.txt").is_file(),
                "37д: round.py auto не сохранил следующий раунд")
+            os.environ["FAKE_OPENCODE_MODE"] = ""
+
+            # 39. AQ-013/AQ-014: свежесть вердикта по SHA-256 входа раунда,
+            # повтор без перезапуска OpenCode, перезапуск после правки входа,
+            # GET /api/health и #health-bar в HTML_ARCHIVE.
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = cdp_base
+            os.environ["DIALOG_GOOGLE_SEARCH_BASE"] = cdp_base + "/search"
+            os.environ["FAKE_OPENCODE_MODE"] = "prompt"
+            cdp_state["mode"] = "ok"
+            cdp_state["polls"] = 0
+            st, data = req("POST", "/api/round/prompt", {
+                "project": "Sha39", "round": 1, "base": 1,
+                "text": "Вход SHA версия 1",
+            })
+            ok(st == 200, f"39: подготовка Sha39: {st} {data}")
+            st, data = req("POST", "/api/round/auto", {
+                "project": "Sha39", "round": 1, "base": 1, "maxRounds": 1,
+            })
+            ok(st == 202, f"39: старт Sha39: {st} {data}")
+            job = wait_job(120)
+            auto = (job.get("result") or {}).get("auto") or {}
+            sha_root = tmp / "Анализ" / today / "Проекты" / "Sha39"
+            sha_in = sha_root / "Промты гугл" / "1" / "1.txt"
+            sha_file = sha_root / "Вердикт opencode" / "1" / "1.input.sha256"
+            first_sha = hashlib.sha256(sha_in.read_bytes()).hexdigest()
+            ok(auto.get("ok") is True and len(auto.get("processed") or []) == 1
+               and auto["processed"][0]["opencodeStarted"] is True,
+               f"39: первый авто-прогон: {auto}")
+            ok(sha_file.is_file() and sha_file.read_text(encoding="utf-8").strip() == first_sha,
+               f"39: .input.sha256 не записан: "
+               f"{sha_file.read_text(encoding='utf-8') if sha_file.is_file() else 'нет файла'!r}")
+
+            st, data = req("POST", "/api/round/auto", {
+                "project": "Sha39", "round": 1, "base": 1, "maxRounds": 1,
+            })
+            ok(st == 202, f"39: повторный старт Sha39: {st} {data}")
+            job = wait_job(120)
+            auto = (job.get("result") or {}).get("auto") or {}
+            ok(auto.get("ok") is True and len(auto.get("processed") or []) == 1
+               and auto["processed"][0]["opencodeStarted"] is False,
+               f"39: повтор не должен перезапускать OpenCode: {auto}")
+            ok("SHA-256" in (job.get("output") or ""),
+               f"39: в выводе повтора нет причины SHA-256: {job.get('output', '')[:400]!r}")
+            ok(sha_file.read_text(encoding="utf-8").strip() == first_sha,
+               "39: SHA-256 изменился без изменения входа")
+
+            st, data = req("POST", "/api/round/prompt", {
+                "project": "Sha39", "round": 1, "base": 1,
+                "text": "Вход SHA версия 2", "overwrite": True,
+            })
+            ok(st == 200, f"39: правка входа Sha39: {st} {data}")
+            second_sha = hashlib.sha256(sha_in.read_bytes()).hexdigest()
+            ok(second_sha != first_sha, "39: хеш входа не изменился после правки")
+            st, data = req("POST", "/api/round/auto", {
+                "project": "Sha39", "round": 1, "base": 1, "maxRounds": 1,
+            })
+            ok(st == 202, f"39: старт после правки Sha39: {st} {data}")
+            job = wait_job(120)
+            auto = (job.get("result") or {}).get("auto") or {}
+            ok(auto.get("ok") is True and len(auto.get("processed") or []) == 1
+               and auto["processed"][0]["opencodeStarted"] is True,
+               f"39: изменённый вход должен перезапустить OpenCode: {auto}")
+            ok(sha_file.read_text(encoding="utf-8").strip() == second_sha,
+               "39: SHA-256 не обновлён после перезапуска")
+
+            st, health = req("GET", "/api/health")
+            ok(st == 200 and isinstance(health, dict)
+               and all(k in health for k in (
+                   "opencode", "agentPrompt", "cdpConfigured", "cdpReachable",
+                   "cdpUrl", "cdpError", "jobRunning", "jobQueued", "dialogRunning")),
+               f"39: /api/health неполный: {st} {health}")
+            ok(health.get("opencode") is True and health.get("agentPrompt") is True
+               and health.get("cdpConfigured") is True
+               and health.get("cdpReachable") is True
+               and health.get("cdpUrl") == cdp_base
+               and health.get("jobRunning") is False
+               and health.get("dialogRunning") is False,
+               f"39: /api/health с mock CDP: {health}")
+            ok('id="health-bar"' in archive_html and "/api/health" in archive_html
+               and "function loadHealth" in archive_html,
+               "39: в HTML_ARCHIVE нет #health-bar или вызова /api/health")
+            ok(health.get("jobQueued") == 0,
+               f"39: после job очередь должна быть пуста: {health.get('jobQueued')}")
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = "http://evil.example:9222"
+            st, health_bad = req("GET", "/api/health")
+            ok(st == 200 and health_bad.get("cdpConfigured") is False
+               and health_bad.get("cdpReachable") is False
+               and health_bad.get("cdpUrl") == ""
+               and "loopback" in (health_bad.get("cdpError") or ""),
+               f"39: /api/health с внешним CDP: {st} {health_bad}")
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = cdp_base
+
+            # 40. AQ-017: save_archive(..., run=True) гоняет только свой файл
+            # через -OnlyFile, соседний .txt в inbox\ не тронут.
+            neighbor = tmp / "inbox" / "neighbor-40.txt"
+            neighbor.parent.mkdir(parents=True, exist_ok=True)
+            neighbor.write_text("Соседний файл не трогать\n", encoding="utf-8", newline="\n")
+            neighbor_bytes = neighbor.read_bytes()
+            st, data = req("POST", "/api/archive/save", {
+                "project": "Iso40", "slug": "mine40",
+                "text": "Свой текст для изоляции", "run": True,
+            })
+            ok(st == 202 and data.get("job_id"),
+               f"40: старт archive/save run=true: {st} {data}")
+            job = wait_job(120)
+            ok("exit=0" in (job.get("output") or ""),
+               f"40: задача изоляции: {job.get('output', '')[:300]!r}")
+            ok(neighbor.is_file() and neighbor.read_bytes() == neighbor_bytes,
+               "40: соседний файл в inbox изменён или удалён")
+            done_40 = list((tmp / "done").glob("*mine40*.txt"))
+            ok(len(done_40) == 1,
+               f"40: свой файл не обработан/не перенесён в done: {done_40}")
+            ok(not list((tmp / "done").glob("*neighbor-40*")),
+               "40: соседний файл попал в done")
+            st, rows40 = req("GET", "/api/state")
+            ok(not any("neighbor-40" in (r.get("file") or "") for r in rows40),
+               "40: соседний файл попал в state.tsv")
+            neighbor.unlink(missing_ok=True)
+
+            # 40б. AQ-011/AQ-016: очистка эхо-шапки, выделений, Ещё N и
+            # хвоста Источники/Sources; сводка последних ходов в CDP и логе
+            # t81; явная пометка усечения в логе t82.
+            cleaned_src = ui.dialog_clean_text(
+                "google", "Полезный ответ\nИсточники:\nhttps://a.invalid\nhttps://b.invalid")
+            ok(cleaned_src == "Полезный ответ",
+               f"40б: хвост Источники не отсечён: {cleaned_src!r}")
+            cleaned_first = ui.dialog_clean_text(
+                "google", "Sources:\nhttps://a.invalid\nПолезный ответ")
+            ok("Sources:" in cleaned_first and "Полезный ответ" in cleaned_first,
+               f"40б: Источники первой строкой не должны срезать ответ: {cleaned_first!r}")
+            cleaned_junk = ui.dialog_clean_text(
+                "google",
+                "Ответ в режиме ИИ, исходный запрос: FIFO\n"
+                "Полезный ответ\n"
+                "[Начало выделения]\n"
+                "Ещё кусок\n"
+                "[Конец выделения]\n"
+                "Ещё 3\n"
+                "Источники:\n"
+                "https://example.invalid/source")
+            ok(cleaned_junk == "Полезный ответ\nЕщё кусок",
+               f"40б: очистка служебных строк: {cleaned_junk!r}")
+
+            os.environ["DIALOG_GOOGLE_CDP_URL"] = cdp_base
+            os.environ["DIALOG_GOOGLE_SEARCH_BASE"] = cdp_base + "/search"
+            cdp_state["mode"] = "echo"
+            cdp_state["polls"] = 0
+            echo_hist = [
+                {"n": 1, "who": "deepseek", "label": "deepseek flash",
+                 "ok": True, "text": "Первый успешный\nхвост"},
+                {"n": 2, "who": "google", "label": "google",
+                 "ok": False, "text": "", "error": "skip"},
+                {"n": 3, "who": "deepseek", "label": "deepseek flash",
+                 "ok": True, "text": "Второй успешный ответ"},
+                {"n": 4, "who": "mimo", "label": "mimo",
+                 "ok": True, "text": "Третий успешный ответ"},
+            ]
+            e_ok, e_txt, e_err = ui.dialog_turn(
+                "google", "эхо-вопрос", echo_hist, timeout=20, turn_no=81)
+            expected_echo = ("Режим ИИ Google\n"
+                             "FIFO: первый пришёл — первый ушёл.\n"
+                             "Стек: последний пришёл — первый ушёл.")
+            ok(e_ok is True and e_err == "" and e_txt == expected_echo,
+               f"40б: эхо-шапка/мусор в ответе CDP: ok={e_ok!r} err={e_err!r} text={e_txt!r}")
+            new_echo = cdp_events["new"][-1]
+            target_echo = _unquote(_unquote(new_echo[1]).split("?", 1)[1])
+            ok("эхо-вопрос" in target_echo
+               and "Контекст:" in target_echo
+               and "Второй успешный ответ" in target_echo
+               and "Третий успешный ответ" in target_echo
+               and "Первый успешный" not in target_echo,
+               f"40б: сводка ходов не попала в /json/new: {target_echo[:400]!r}")
+            logs_t81 = sorted(dlg_log_dir.glob("*_t81_google.log"))
+            ok(len(logs_t81) == 1, f"40б: лог t81 не найден: {[p.name for p in logs_t81]}")
+            if logs_t81:
+                l81 = logs_t81[0].read_text(encoding="utf-8")
+                ok("--- prompt ---\nэхо-вопрос\nКонтекст: deepseek flash: "
+                   "Второй успешный ответ; mimo: Третий успешный ответ\n"
+                   "--- output ---" in l81,
+                   f"40б: в логе t81 не фактический CDP-запрос: {l81[:600]!r}")
+                ok("Второй успешный ответ" in l81 and "Третий успешный ответ" in l81
+                   and "Первый успешный" not in l81
+                   and "You are the channel" not in l81,
+                   f"40б: лог t81 содержит не тот промт: {l81[:600]!r}")
+
+            cdp_state["mode"] = "ok"
+            cdp_state["polls"] = 0
+            ok_len_ok, _len_txt, len_err = ui.dialog_turn(
+                "google", "Ж" * 1100, [], timeout=20, turn_no=82)
+            trunc_note = "[усечено до 1000 симв. для URL Google AI Mode]"
+            ok(ok_len_ok is True and trunc_note in (len_err or ""),
+               f"40б: пометка усечения не в error: ok={ok_len_ok!r} err={len_err!r}")
+            logs_t82 = sorted(dlg_log_dir.glob("*_t82_google.log"))
+            ok(len(logs_t82) == 1, f"40б: лог t82 не найден: {[p.name for p in logs_t82]}")
+            if logs_t82:
+                l82 = logs_t82[0].read_text(encoding="utf-8")
+                ok(trunc_note in l82 and f"error: {trunc_note}" in l82
+                   and "Ж" * 1001 not in l82,
+                   f"40б: лог t82 без явной пометки усечения: {l82[:800]!r}")
+            new_t82 = cdp_events["new"][-1]
+            target_t82 = _unquote(_unquote(new_t82[1]).split("?", 1)[1])
+            q_t82 = target_t82.split("q=", 1)[1].split("&udm=50", 1)[0]
+            ok(len(q_t82) == 1000,
+               f"40б: в URL Google ушло {len(q_t82)} симв. вместо 1000")
             os.environ["FAKE_OPENCODE_MODE"] = ""
         finally:
             cdp_stop.set()

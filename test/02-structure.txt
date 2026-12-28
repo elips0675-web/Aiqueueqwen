@@ -2,27 +2,29 @@
 
 Срез: 28.12.2026. Ветка git: `master`.
 
-## Файлы проекта (13)
+## Файлы проекта (15)
 
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 61492 | 636 | нет | `a251ca6722da65bc36ada502e2cd62c187ed9817f94901f812fae59912906f64` |
+| `README.md` | 70985 | 732 | нет | `f5a298e3c619c1743a2eeea17e32212472bbf020663e04b6ec4337b23f584a92` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
 | `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
-| `test-ui.py` | 137088 | 2164 | нет | `b02887ecd287b19cbe2c8faceae797e30697a0a789e9b3b28a9b3144cb9a875a` |
+| `test-ui.py` | 164839 | 2633 | нет | `0002986ea923384059a1ec734edae5c381e35bba367e625144885961d3113dba` |
 | `opencode.jsonc` | 4702 | 64 | нет | `597589855c0e9b2e216825a794bf7e8d41b6d2768120b434f38798f7ac7678b0` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
+| `start.cmd` | 616 | 23 | нет | `e2f518e2a4bcde7ba1608330f12a71c115817db079cc54b4956e525968ffaf3d` |
+| `doctor.cmd` | 1090 | 37 | нет | `f0eb8ad661df1e0c8cf50bf4b0eefda4326d5a7b55dcdcf48423b836cf193122` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 169519 | 3880 | нет | `fa01b733a17aa38aaca78c26a59c134d0539061070bd54f0c81f03ecff21a430` |
+| `ui.py` | 181652 | 4155 | нет | `3ce4c9cfbb0c53231ff1f22423fb5d9f5fdbdcb23cf5570cd1ecc419421f89ca` |
 | `round.py` | 19194 | 457 | нет | `d48f2f72384c8af828ed871c80a9519135f4fe591c629b84088112f778e77731` |
 | `Что доделать.txt` | 10503 | 32 | нет | `f452a78730d805095c8ac86e2f639bdba5a173524e5fd3c061470796c16560ec` |
 | `Что сделано.txt` | 85547 | 84 | нет | `50027f2c25d5715635c085f57391e4deea68a19b8ec9de44ae7c173db92656b0` |
 
 ## Служебные файлы
 
-- `tools/build-test-snapshot.py` — 22618 байт, 559 строк, BOM: нет (генератор снимка, в тела файлов не входит)
+- `tools/build-test-snapshot.py` — 22836 байт, 561 строк, BOM: нет (генератор снимка, в тела файлов не входит)
 - `test/01-context.txt` — ручная проза контекста (в структуру не входит)
 - `test/snapshot-manifest.json` — машинное описание снимка
 
@@ -55,13 +57,13 @@
 - `01-context.txt` — контекст, архитектура, проверки, вопросы аудитору
 - `02-structure.txt` — этот файл
 - `03-feed.txt` — `feed.ps1` и автотест `test-feed.ps1`
-- `04-ui.txt` — `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`
+- `04-ui.txt` — `ui.py`, `start-ui.cmd`, `start.cmd`, `doctor.cmd`, `round.py`, `test-ui.py`, `check.cmd`
 - `05-agent-config.txt` — `agent-prompt.txt`, `opencode.jsonc`
 - `06-docs.txt` — `README.md`, `Что доделать.txt`, `Что сделано.txt`, `.gitignore`
 - `ALL-IN-ONE.txt` — всё одним файлом
 - `snapshot-manifest.json` — источники, исключения, покрытие, выходы и SHA-256
 - `compact/01-context.txt` — копия контекста
-- `compact/02-code.txt` — `feed.ps1`, `test-feed.ps1`, `ui.py`, `start-ui.cmd`, `round.py`, `test-ui.py`, `check.cmd`
+- `compact/02-code.txt` — `feed.ps1`, `test-feed.ps1`, `ui.py`, `start-ui.cmd`, `start.cmd`, `doctor.cmd`, `round.py`, `test-ui.py`, `check.cmd`
 - `compact/03-config-docs.txt` — конфиг, промт и документация
 
 Runtime-папки и `state.tsv` в снимок не включены (только описание выше).

@@ -1,7 +1,29 @@
 # D:\ai-queue — контекст снимка для внешнего AI-анализа
 
-Срез: 26.12.2026. Репозиторий: https://github.com/elips0675-web/Aiqueueqwen
+Срез: 28.12.2026. Репозиторий: https://github.com/elips0675-web/Aiqueue
 (ветка `master`).
+
+Обновлено 28.12.2026: закрыты AQ-008 (авто-этапы раунда: `POST /api/round/auto`,
+`round.py auto`, mock CDP в сценарии 37) и AQ-009–AQ-025 по волнам 1–5
+(`sanitize_base` срезает `.txt`; защита от молчаливой перезаписи
+200/409/`overwrite` для промта и анализа; вердикт OpenCode свежий только по
+`Вердикт opencode\<N>\<base>.input.sha256`; `GET /api/health` и `#health-bar`;
+`start.cmd` с проверкой/запуском Chrome CDP и `doctor.cmd`; CDP-фильтр
+эхо-шапки/выделений/`Ещё N`/хвоста `Источники`/`Sources`, готовность по
+очищенному тексту, сводка последних двух успешных ходов в запросе и честный
+лог с пометкой усечения 1000 симв.; `save_archive(run=true)` через
+`-OnlyFile`; UX — `render()` без `DATA.indexOf`, `beforeunload`, `#path-preview`
+и автоподстановка следующего раунда, кнопка «Копировать» у каждого `<pre>` в
+модалках, автоскролл `#dlg-out` у нижней границы, черновик `#body` в
+`localStorage`; `test-ui.py` расширен до 480 проверок — сценарии 38–40б и
+Node-харнессы; `check.cmd` exit 0; снимок пересобран). В `test/01-context.txt`
+исправлены адрес репозитория (`Aiqueue` вместо `Aiqueueqwen`) и дата среза;
+всего закрыто `0 / 87` открытых, в `Что сделано.txt` — 92 записи
+(AQ-001–AQ-025, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
+P4.001–P4.036). Живой прогон Google CDP после доводки фильтра не
+выполнялся (нужен реальный Chrome), поэтому битый
+`Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` пока не заменён;
+`Анализ ИИ чатов` автоматически не генерируется.
 
 Обновлено 26.12.2026: к аудиту 25.12.2026 (оценка 8/10, закрыты P3.001–P3.010)
 добавлены AQ-004–AQ-007 и бэклог P4.001–P4.034; 26.12.2026 закрыты P4.023,
@@ -83,9 +105,10 @@ Google AI Mode в отдельном Chrome, без opencode, квоты и tool
 прогон 26.12.2026 на Chrome 159 прошёл (реальный ответ Google AI Mode).
 Снимок собран из рабочей копии E:\Aiqueue; описание runtime ниже относится к
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
-Открытых пунктов нет (бэклог закрыт 26.12.2026): P4.016, P4.017 закрыты
-живым CDP-прогоном Chrome 159 (коммит aa6d056), закрыты P3.001–P3.013,
-P4.001–P4.036 — всего `открыто / закрыто: 0 / 70`.
+Открытых пунктов нет (бэклог закрыт 26.12.2026, добавленные 28.12.2026
+AQ-008–AQ-025 тоже закрыты 28.12.2026): P4.016, P4.017 закрыты живым
+CDP-прогоном Chrome 159 (коммит aa6d056), закрыты P3.001–P3.013,
+P4.001–P4.036, AQ-001–AQ-025 — всего `открыто / закрыто: 0 / 87`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -94,7 +117,7 @@ P4.001–P4.036 — всего `открыто / закрыто: 0 / 70`.
 держит только открытый дескриптор, наличие файла не признак прогона). На момент
 среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
 (`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
-соответственно 0 / 70 и 74 записи (AQ-001–AQ-007, P1.001–P1.014,
+соответственно 0 / 87 и 92 записи (AQ-001–AQ-025, P1.001–P1.014,
 P2.001–P2.004, P3.001–P3.013, P4.001–P4.036; открытых пунктов нет).
 
 ## 1. Назначение
@@ -134,15 +157,17 @@ Russian.` и задаёт режим только чтения, один из т
 |---|---|
 | `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, `[System.IO.File]::Replace` и retry `state.tsv`, `-LogMaxFiles` |
 | `test-feed.ps1` | Автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM), без LLM |
-| `test-ui.py` | HTTP-проверки `ui.py` без LLM: временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`; stdlib |
+| `test-ui.py` | HTTP-проверки `ui.py` без LLM (480 проверок): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
 | `check.cmd` | Единая команда проверки: `test-feed.ps1` + `py_compile` + `test-ui.py` + снимок `--check` |
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
 | `ui.py` | Локальный веб-интерфейс: архив разборов (`/`), очередь (`/queue`), вложенные раунды, API раундов и карантинного экспорта, кнопки вставки/очистки поля, Python 3, stdlib |
-| `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
+| `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005); Chrome/CDP не поднимает |
+| `start.cmd` | Единый запуск (AQ-015): задаёт `AI_QUEUE_ROOT` и `DIALOG_GOOGLE_CDP_URL` (по умолчанию `http://127.0.0.1:9222`), проверяет `/json/version`, при недоступности поднимает `chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`, запускает `ui.py` |
+| `doctor.cmd` | Чеклист окружения (AQ-020): `[OK]/[WARN]/[FAIL]` для `AI_QUEUE_ROOT`/файлов, `python`/`node`/`opencode`, профиля Chrome и `/json/version`; exit 1 при `[FAIL]` |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `auto` (авто-этапы OpenCode → Google CDP → следующий раунд), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, 0 / 70; все закрытые перенесены в `Что сделано.txt`) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, 0 / 87; все закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -315,7 +340,13 @@ Python 3.14.6, только стандартная библиотека. Слу�
 `state.tsv` через `csv.DictReader(..., delimiter="\t", quoting=csv.QUOTE_NONE)`,
 чтобы непарная двойная кавычка в `verdict_short` не склеивала соседние строки;
 `sanitize_project()`/`sanitize_base()` отвергают зарезервированные имена
-Windows (CON, NUL, COM1… — добавляется `_`).
+Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` дополнительно
+срезает хвостовое `.txt` без учёта регистра (AQ-009: `note.txt` → `note`,
+файл `note.txt`, а не `note.txt.txt`). `_write_round_file()` (AQ-010) делает
+повтор с тем же текстом идемпотентным (200), другой текст без
+`overwrite=true` → 409 `{conflict: true, message}` без изменения файла, с
+`overwrite=true` → 200; UI при 409 `conflict` спрашивает `confirm()` и
+повторяет запрос.
 
 - `GET /` и `GET /archive` — экран архива разборов по образцу HTML-макета:
   таблица «Папка проекта | Дата | Вердикт Opencode | Промт гугл | Анализ
@@ -347,7 +378,9 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   лога — по точному суффиксу `__<base>.log` (не по подстроке); анализы
   моделей раунда читаются из `Анализ <модель>\<N>\<base>.txt` с fallback на
   плоский путь.
-- `POST /api/archive/save` — JSON `{project, slug, text, run}`: `project`
+- `POST /api/archive/save` — JSON `{project, slug, text, run}` (`run=true`
+  запускает `feed.ps1 -OnlyFile <сохранённый файл>`, AQ-017: соседние `.txt`
+  в `inbox\` не обрабатываются и остаются нетронутыми): `project`
   чистится `sanitize_project()` (разрешены буквы, цифры, пробел, `_ . -`,
   до 80 символов), пустой `project` или `text` → HTTP 400. Имя файла —
   `next_filename()`: `YYYY-MM-DD_NNN__<slug>.txt`, slug чистится до
@@ -362,14 +395,20 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   задач, 409 — только при переполнении, тогда копия из `inbox\` убирается
   (архивная копия в `Вход\` остаётся, запуск позже вручную), очередь
   стартует автоматически после завершения текущей задачи.
-- `POST /api/round/prompt` (`project`, `dateKey?`, `round`, `base?`, `text`, `run?`)
-  — сохранить в `Промты гугл\<N>\<base>.txt` (по умолчанию `base = N`), 200;
-  при `run: true` — фоновый запуск раунда (`/api/round/run`), 202/409.
+- `POST /api/round/prompt` (`project`, `dateKey?`, `round`, `base?`, `text`,
+  `run?`, `overwrite?`) — сохранить в `Промты гугл\<N>\<base>.txt` (по
+  умолчанию `base = N`), `base` через `sanitize_base()` (`.txt` срезается,
+  AQ-009); одинаковый текст → 200, другой без `overwrite` → 409
+  `conflict: true`, с `overwrite: true` → 200 (AQ-010); при `run: true` —
+  фоновый запуск раунда (`/api/round/run`), 202/409.
 - `POST /api/round/analysis` (`project`, `dateKey?`, `round?`, `base?`, `model`,
-  `text`) — сохранить в `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt`
-  (с раундом) или `Анализ ИИ чатов\Анализ <модель>\<base>.txt` (без раунда)
-  (`deepseek|qwen|kimi|claude`), 200/400; разные раунды с одним `base` не
-  перезаписывают друг друга, чтение раунда с fallback на плоский путь.
+  `text`, `overwrite?`) — сохранить в
+  `Анализ ИИ чатов\Анализ <модель>\<N>\<base>.txt` (с раундом) или
+  `Анализ ИИ чатов\Анализ <модель>\<base>.txt` (без раунда)
+  (`deepseek|qwen|kimi|claude`), 200/400; те же правила AQ-009/AQ-010
+  (срез `.txt`, идемпотентность, 409 `conflict: true`, `overwrite`); разные
+  раунды с одним `base` не перезаписывают друг друга, чтение раунда с
+  fallback на плоский путь.
 - `POST /api/round/run` (`project`, `dateKey?`, `round`, `base?`) — вход
   раунда в `inbox\` с записью в `queue-map.json`, фоновый
   `feed.ps1 -OnlyFile <файл>` и раскладка результата в `Вердикт opencode\<N>\`
@@ -380,7 +419,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   `maxRounds?`/`rounds?` 1…20, по умолчанию 1) — фоновая задача
   `mode="auto"` (202/409): для каждого раунда `N` проверяет/запускает
   OpenCode через `inbox\` + `feed.ps1 -OnlyFile` + `sync_archive_from_queue()`
-  (если вердикта ещё нет), берёт `.google.txt` и получает ответ Google AI
+  (если вердикта нет или SHA-256 входа раунда не совпал с сохранённым в
+  `Вердикт opencode\<N>\<base>.input.sha256`; при совпадении OpenCode
+  пропускается, `opencodeStarted: false`, новый хеш пишется после успешного
+  прогона — AQ-013), берёт `.google.txt` и получает ответ Google AI
   Mode через `dialog_google_cdp_turn()` (CDP loopback, лимит авто-вопроса
   4000 симв. без обрезки, лог в `DIALOG_LOG_DIR` с `chrome-cdp`/`cdp_error`),
   сохраняет ответ в `Промты гугл\<N+1>\<N+1>.txt`; при `maxRounds > 1`
@@ -416,6 +458,13 @@ Windows (CON, NUL, COM1… — добавляется `_`).
 - `GET /api/job` — JSON `CURRENT_JOB` под `JOB_LOCK` плюс актуальное
   `queued = len(JOB_QUEUE)` (стартовое значение: `id: 0`, `running: false`,
   `output: "Готово."`, `queued: 0`, `last_output: ""`).
+- `GET /api/health` (AQ-014) — `{opencode, agentPrompt, cdpConfigured,
+  cdpReachable, cdpUrl, cdpError, jobRunning, jobQueued, dialogRunning}`:
+  `opencode` — найден CLI, `agentPrompt` — есть `agent-prompt.txt`,
+  `cdpConfigured`/`cdpUrl` — валидный loopback `DIALOG_GOOGLE_CDP_URL`,
+  `cdpReachable` — `GET <cdpUrl>/json/version` (таймаут 1.5 с), внешний адрес
+  даёт `cdpConfigured: false` и ошибку про loopback; в шапке архива
+  `#health-bar` (`loadHealth()`).
 - `GET /api/file?path=...` — читает только существующий файл, у которого
   `resolved.parent` входит в `{verdicts, prompts, logs, done, inbox, failed}`
   (иначе 404). `state.tsv`, `agent-prompt.txt`, `README.md`, `..` и выход из
@@ -478,10 +527,20 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   (`location.href`, `document.body.innerText` и текст контейнера ответа
   `#aim-chrome-initial-inline-async-container`); при капче/согласии (`/sorry/`,
   `unusual traffic`, `recaptcha`, `Before you continue`, «Прежде чем перейти»)
-  сразу ошибка «Google запросил капчу или подтверждение согласия»; ждёт
-  непустой текст контейнера ответа >= 20 символов, совпавший в двух замерах
-  >= 1.0 с, чистит `dialog_clean_text("google", answer_text)` (пустой
-  остаток — ошибка), в `finally` закрывает вкладку `GET /json/close/<id>`.
+  сразу ошибка «Google запросил капчу или подтверждение согласия»; чистит
+  кандидат `dialog_clean_text("google", answer_text)` (AQ-011: отбрасываются
+  эхо-строка «Ответ в режиме ИИ, исходный запрос: …», маркеры
+  `[Начало выделения]`/`[Конец выделения]`, строка `Ещё <N>`, хвостовой блок
+  `Источники`/`Sources` — только если выше есть содержательный текст) и
+  ждёт очищенный текст >= 20 символов, совпавший в двух замерах >= 1.0 с
+  (пустой остаток — ошибка), в `finally` закрывает вкладку
+  `GET /json/close/<id>`. Запрос для CDP-хода собирает
+  `dialog_google_cdp_query()` (AQ-016): вопрос + краткая сводка последних
+  двух успешных ходов (`label: первая строка text[:180]`), без файлов и
+  контекста проекта; при длине > 1000 символов — усечение и пометка
+  `[усечено до 1000 симв. для URL Google AI Mode]` в `error` и логе; в
+  `--- prompt ---` лога пишется фактически отправленный текст, а не шаблон
+  `dialog_prompt()`.
   Готовность определяется по контейнеру ответа, а не по всему
   `body.innerText`: на живом Chrome 159 шапка/меню Google стабилизируются
   раньше ответа AI Mode. Целевой URL
@@ -625,10 +684,35 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   что кнопка «Обновить») и печатает сводку `{synced, root, projects, rows}`
   (P3.012). Своей логики путей и
   раскладки файлов нет; `--root` задаёт `AI_QUEUE_ROOT` до импорта `ui`.
+- UX `HTML_ARCHIVE` (AQ-012, AQ-019–AQ-023): `render()` хранит пары
+  `{r, idx}` вместо `DATA.indexOf(r)` при фильтрации; `beforeunload`
+  предупреждает при несохранённом `#body`, активной задаче
+  (`pollTimer !== null`) или активном диалоге (`DLG_LAST.running`); форма
+  подставляет следующий раунд (максимум по проекту + 1, если поле не правили
+  вручную), `#path-preview` показывает итоговые пути промта и анализа,
+  `normBaseClient()` срезает `.txt` и нормализует `base`; `attachPreCopyButtons()`
+  оборачивает каждый `<pre>` в модалках в `.pre-wrap` с кнопкой `.pre-copy`
+  (копирование `textContent` через `navigator.clipboard.writeText()`, без
+  inline-атрибутов); `dialogRender()` прокручивает `#dlg-out` вниз только
+  если `scrollHeight - scrollTop - clientHeight <= 32`; черновик `#body`
+  хранится в `localStorage` по ключу
+  `ai-queue:draft:<проект>|<раунд>|<base>` (`draftKey`/`saveDraft`/
+  `restoreDraft`/`clearDraft` с try/catch), синхронизируется с `clearBody`/
+  `pasteFromClipboard` через `input` и очищается после успешных
+  `/api/archive/save`, `/api/save`, `/api/round/prompt|analysis|next`.
 - Запуск `start-ui.cmd`: `@echo off`, `setlocal`, `cd /d "%~dp0"`; корень
   очереди — уже заданная `AI_QUEUE_ROOT`, иначе `D:\ai-queue` (если есть),
   иначе каталог скрипта `%~dp0` (печатается `AI_QUEUE_ROOT=...`), затем
   `python "%~dp0ui.py"`. Проект не обязан лежать в `D:\ai-queue` (AQ-005).
+- Запуск `start.cmd` (AQ-015): `chcp 65001`, `cd /d "%~dp0"`, тот же выбор
+  `AI_QUEUE_ROOT`, `DIALOG_GOOGLE_CDP_URL` по умолчанию
+  `http://127.0.0.1:9222`; `curl -fsS --max-time 2 <url>/json/version`, при
+  ошибке `start "" chrome.exe --remote-debugging-port=9222 --user-data-dir=
+  "%TEMP%\chrome-aimode"`, печать переменных и `python "%~dp0ui.py"`.
+- `doctor.cmd` (AQ-020): `FAILS`, проверки `feed.ps1`, `agent-prompt.txt`,
+  `opencode.jsonc`, `ui.py`, `round.py` в `AI_QUEUE_ROOT`; `python`, `node`,
+  `opencode` через `where`; `[OK]/[WARN]` для профиля Chrome и CDP
+  `/json/version`; exit 1 при `[FAIL]`.
 
 ## 6. `opencode.jsonc`
 
@@ -1006,6 +1090,32 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), и P4.016/P4.017
 закрыты (коммит aa6d056, счётчик `0 / 70`).
 
+Проверено 28.12.2026 (AQ-008–AQ-025): `py_compile ui.py round.py test-ui.py`
+— exit 0; `python -B tools\build-test-snapshot.py` — снимок пересобран;
+`check.cmd` — exit 0 (`test-feed.ps1` exit 0, `test-ui.py` — «OK: test-ui.py
+прошёл все проверки (480)», снимок актуален). В сценариях 38–40б
+проверены: `sanitize_base("note.txt") == "note"`, 200/409 `conflict: true`/
+`overwrite: true` для `/api/round/prompt` и `/api/round/analysis`, Node-
+харнесс `ui-path-harness.js` (`#path-preview`, `normBaseClient`,
+`suggestNextRound`); SHA-256-свежесть вердикта (первый запуск OpenCode,
+повтор без OpenCode, изменённый вход → перезапуск, `.input.sha256`
+обновляется), `GET /api/health` с mock CDP (`/json/version`) и отклонение
+внешнего `DIALOG_GOOGLE_CDP_URL`; `save_archive(run=true)` через `-OnlyFile`
+(соседний `.txt` в `inbox\` не изменён, не попал в `done\`/`state.tsv`);
+mock CDP «эхо-шапка → реальный ответ» (очистка `[Начало выделения]`/
+`[Конец выделения]`, `Ещё N`, хвоста `Источники`/`Sources`, «Источники»
+первой строкой не срезаются), сводка последних двух успешных ходов в
+`/json/new` и логе `t81`, фактический `--- prompt ---` без шаблона
+`dialog_prompt()`, пометка `[усечено до 1000 симв. для URL Google AI Mode]`
+в error и логе `t82` и 1000 символов в URL. Node-харнессы сценария 34:
+`ui-draft-harness.js` (`UX_HELPERS_OK`), `ui-copy-harness.js` (`COPY_OK`),
+`ui-scroll-harness.js` (`SCROLL_OK`). Не выполнялось: живой Chrome CDP-прогон
+после доводки фильтра AQ-011 и замена битого
+`Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` (нужен реальный Chrome),
+ручной запуск `start.cmd`/`doctor.cmd` с установленным Chrome (скрипты и
+`README.md` описывают поведение; в тестах проверяются только файлы/упоминания
+и `/api/health` на mock CDP).
+
 ## 8. Замеченные особенности и вопросы для аудита
 
 - Кнопка «Скормить всю очередь inbox» запускает полный `feed.ps1`, который
@@ -1119,5 +1229,8 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
    CDP-прогон Chrome 159 прошёл (сценарий 36 `test-ui.py` на mock CDP);
    поведение `google-ai` в OpenCode Desktop (встроенный браузер/`browser` MCP)
    и капча/смена вёрстки Google на живом стенде не воспроизводились — ручная
-   зона, `dialog_clean_text` для лишних строк ответа Google — по мере
-   реального использования.
+   зона. В AQ-011 фильтр `dialog_clean_text("google", …)` расширен (эхо-шапка,
+   `[Начало выделения]`/`[Конец выделения]`, `Ещё N`, хвост
+   `Источники`/`Sources`), но живой прогон после этой доводки и замена
+   битого `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` не
+   выполнялись — нужен реальный Chrome CDP.
