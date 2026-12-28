@@ -90,10 +90,10 @@
     },
     {
       "path": "Что доделать.txt",
-      "bytes": 286,
-      "lines": 5,
+      "bytes": 5864,
+      "lines": 17,
       "bom": false,
-      "sha256": "663f06ef8a52af547742aa85fe9d266f54ffea76387f06f0c0f2afff550c2a05"
+      "sha256": "96f2b9ec026d5893f0f224fcf933ed31ab9b07a2776a8f14fcecfa6084a1cf77"
     },
     {
       "path": "Что сделано.txt",
@@ -214,9 +214,9 @@
       "file": "02-structure.txt",
       "kind": "slice",
       "documents": 0,
-      "chars": 3422,
-      "tokens": 1086,
-      "sha256": "009f6f87491ee53121289328c29ffaa499de242777da98917b9040532114a6fc"
+      "chars": 3424,
+      "tokens": 1087,
+      "sha256": "2618e4d0652c449719995e6eb96d0c64d27ba0f20c9b103c1170cd44f2590b4a"
     },
     {
       "file": "03-feed.txt",
@@ -246,17 +246,17 @@
       "file": "06-docs.txt",
       "kind": "slice",
       "documents": 4,
-      "chars": 104184,
-      "tokens": 36363,
-      "sha256": "d10c4d207556e32787409d50ac975faa0b91367af34b593c60639cd6d0b94d24"
+      "chars": 107936,
+      "tokens": 37723,
+      "sha256": "69c959cb32c59611a975e0dc9198d9d4cc743579affaf0ae12bdec4bce58720c"
     },
     {
       "file": "ALL-IN-ONE.txt",
       "kind": "all-in-one",
       "documents": 13,
-      "chars": 551064,
-      "tokens": 172640,
-      "sha256": "2e2c654c38ab2e448423310dae7ac9d107fadaee8db22cabf7b5c9617a9fb9ca"
+      "chars": 554818,
+      "tokens": 174000,
+      "sha256": "e73cd25ff40d2dba95c943196a378b5f68d2ceb037f787095f193585f9f0729a"
     }
   ],
   "compactOutputs": [
@@ -280,9 +280,9 @@
       "file": "compact/03-config-docs.txt",
       "kind": "compact",
       "documents": 6,
-      "chars": 111216,
-      "tokens": 38359,
-      "sha256": "3c5d5d76911dc476c73fc688e14d5af7048773630711556c4a97e5f3385c788d"
+      "chars": 114968,
+      "tokens": 39719,
+      "sha256": "db2acde87974b35bc822064a353c9d8665ff89229a67480ebc2404b0034f7fbb"
     }
   ],
   "readme": {
