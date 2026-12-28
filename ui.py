@@ -2145,6 +2145,10 @@ DIALOG_GOOGLE_QUESTION_MAX = 1000
 # раньше самого ответа, поэтому готовность хода CDP определяет по непустому
 # тексту контейнера ответа AI Mode, а не по всему body.innerText.
 DIALOG_GOOGLE_ANSWER_SELECTOR = "#aim-chrome-initial-inline-async-container"
+# Живой Chrome 159 (28.12.2026): во время потоковой генерации AI Mode между
+# вводной строкой и остальным ответом бывает пауза до ~2 с; порог 1 с
+# возвращал только вступление. Ждём стабильность очищенного текста 3 с.
+DIALOG_GOOGLE_STABLE_SEC = 3.0
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 DIALOG = {
@@ -2340,7 +2344,6 @@ DIALOG_GOOGLE_JUNK_RES = (
     re.compile(r"Use code with caution", re.IGNORECASE),
     re.compile(r"^\s*Ответ в режиме ИИ,\s*исходный запрос\s*:", re.IGNORECASE),
     re.compile(r"^\s*\[(?:Начало|Конец) выделения\]\s*$", re.IGNORECASE),
-    re.compile(r"^\s*Ещё\s+\d+\s*$", re.IGNORECASE),
     re.compile(r"^\s*\[(?:browse|browser|tools?\.browse|tool|mcp)[^\]]*\]", re.IGNORECASE),
     re.compile(r"^\s*(?:tools?\.)?(?:browse|browser|tool|mcp)\s*[:>]", re.IGNORECASE),
     re.compile(r"^\s*(?:tools?\.)?(?:browse|browser)(?:\.[A-Za-z_][\w.]*)+", re.IGNORECASE),
@@ -2679,13 +2682,43 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
         req_id = 0
         stable_text = None
         stable_at = 0.0
+        # AQ-031: служебные элементы выдачи убираем на уровне DOM, а не
+        # регуляркой по тексту ответа: содержательная строка «Ещё 2» в ответе
+        # должна сохраняться. Убираем только элементы интерфейса:
+        #   - «Ещё N» — aria-hidden-подпись кнопки сворачивания;
+        #   - «Показать все»/«Свернуть» — кнопки панели источников;
+        #   - панель карточек источников (.eFSEae / ul.hJYS7c).
         eval_expr = (
             "(() => {"
             " const el = document.querySelector("
             + json.dumps(DIALOG_GOOGLE_ANSWER_SELECTOR) + ");"
+            " let answer = el ? el.innerText : '';"
+            " if (el) {"
+            "  const cand = [];"
+            "  for (const n of el.querySelectorAll('.eFSEae, ul.hJYS7c')) cand.push(n);"
+            "  for (const n of el.querySelectorAll('button,[role=\"button\"]')) {"
+            "   const bt = (n.innerText || n.textContent || '').trim();"
+            "   if (bt === 'Показать все' || bt === 'Свернуть') cand.push(n);"
+            "  }"
+            "  for (const n of el.querySelectorAll('span,div')) {"
+            "   const t = (n.textContent || '').trim();"
+            "   if (!n.children.length && n.getAttribute('aria-hidden') === 'true'"
+            "       && /^Ещё\\s+\\d+$/.test(t)) cand.push(n);"
+            "  }"
+            "  const nodes = cand.filter((n, i) =>"
+            "    cand.indexOf(n) === i && !cand.some((m) => m !== n && m.contains(n)));"
+            "  if (nodes.length) {"
+            "   const saved = nodes.map(n => [n, n.parentNode, n.nextSibling]);"
+            "   for (const [n] of saved) { if (n.parentNode) n.parentNode.removeChild(n); }"
+            "   try { answer = el.innerText; }"
+            "   finally {"
+            "    for (const [n, p, next] of saved) { if (p) p.insertBefore(n, next); }"
+            "   }"
+            "  }"
+            " }"
             " return {url: location.href,"
             " text: document.body ? document.body.innerText : '',"
-            " answer: el ? el.innerText : ''};"
+            " answer: answer};"
             "})()"
         )
         while True:
@@ -2724,10 +2757,11 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
             now = time.monotonic()
             cleaned_candidate = dialog_clean_text("google", answer_text)
             if len(cleaned_candidate) >= 20:
-                # Два замера подряд с интервалом >= 1.0 с совпадают; порог
-                # считается по очищенному тексту, чтобы эхо-шапка запроса не
-                # засчиталась за ответ.
-                if stable_text is not None and cleaned_candidate == stable_text and now - stable_at >= 1.0:
+                # Замеры с интервалом >= DIALOG_GOOGLE_STABLE_SEC совпадают;
+                # порог считается по очищенному тексту, чтобы эхо-шапка
+                # запроса и пауза стриминга не засчитались за ответ.
+                if (stable_text is not None and cleaned_candidate == stable_text
+                        and now - stable_at >= DIALOG_GOOGLE_STABLE_SEC):
                     return True, cleaned_candidate, ""
                 if stable_text is None or cleaned_candidate != stable_text:
                     stable_text = cleaned_candidate

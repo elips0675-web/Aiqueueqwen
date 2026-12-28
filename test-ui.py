@@ -2567,8 +2567,9 @@ console.log('PATH_OK');
                "40: соседний файл попал в state.tsv")
             neighbor.unlink(missing_ok=True)
 
-            # 40б. AQ-011/AQ-016: очистка эхо-шапки, выделений, Ещё N и
-            # хвоста Источники/Sources; сводка последних ходов в CDP и логе
+            # 40б. AQ-011/AQ-016/AQ-031: очистка эхо-шапки, выделений и
+            # хвоста Источники/Sources; содержательная строка «Ещё 2»
+            # сохраняется; сводка последних ходов в CDP и логе
             # t81; явная пометка усечения в логе t82.
             cleaned_src = ui.dialog_clean_text(
                 "google", "Полезный ответ\nИсточники:\nhttps://a.invalid\nhttps://b.invalid")
@@ -2588,8 +2589,16 @@ console.log('PATH_OK');
                 "Ещё 3\n"
                 "Источники:\n"
                 "https://example.invalid/source")
-            ok(cleaned_junk == "Полезный ответ\nЕщё кусок",
+            ok(cleaned_junk == "Полезный ответ\nЕщё кусок\nЕщё 3",
                f"40б: очистка служебных строк: {cleaned_junk!r}")
+            cleaned_eshcho_2 = ui.dialog_clean_text(
+                "google",
+                "Ответ в режиме ИИ, исходный запрос: «Ещё 2»\n"
+                "Ещё 2\n"
+                "Проверка фильтра AQ-031")
+            ok(cleaned_eshcho_2 == "Ещё 2\nПроверка фильтра AQ-031",
+               f"AQ-031: содержательная строка «Ещё 2» удалена фильтром: "
+               f"{cleaned_eshcho_2!r}")
 
             os.environ["DIALOG_GOOGLE_CDP_URL"] = cdp_base
             os.environ["DIALOG_GOOGLE_SEARCH_BASE"] = cdp_base + "/search"
@@ -2609,7 +2618,8 @@ console.log('PATH_OK');
                 "google", "эхо-вопрос", echo_hist, timeout=20, turn_no=81)
             expected_echo = ("Режим ИИ Google\n"
                              "FIFO: первый пришёл — первый ушёл.\n"
-                             "Стек: последний пришёл — первый ушёл.")
+                             "Стек: последний пришёл — первый ушёл.\n"
+                             "Ещё 2")
             ok(e_ok is True and e_err == "" and e_txt == expected_echo,
                f"40б: эхо-шапка/мусор в ответе CDP: ok={e_ok!r} err={e_err!r} text={e_txt!r}")
             new_echo = cdp_events["new"][-1]
