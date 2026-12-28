@@ -29,13 +29,14 @@
 `Вердикт opencode\<N>\<base>.input.sha256`; `GET /api/health` и `#health-bar`;
 `start.cmd` с проверкой/запуском Chrome CDP и `doctor.cmd`; CDP-фильтр
 эхо-шапки/выделений/хвоста `Источники`/`Sources` (строки `Ещё N` в тексте
-не удаляются — AQ-031; служебные элементы Google вырезаются из DOM),
-готовность по очищенному тексту, сводка последних двух успешных ходов в запросе и честный
+не удаляются — AQ-031; служебные элементы Google вырезаются из DOM, включая
+вложенные `aria-hidden` и английские подписи — AQ-033), готовность по
+очищенному тексту, сводка последних двух успешных ходов в запросе и честный
 лог с пометкой усечения 1000 симв.; `save_archive(run=true)` через
 `-OnlyFile`; UX — `render()` без `DATA.indexOf`, `beforeunload`, `#path-preview`
 и автоподстановка следующего раунда, кнопка «Копировать» у каждого `<pre>` в
 модалках, автоскролл `#dlg-out` у нижней границы, черновик `#body` в
-`localStorage`; `test-ui.py` расширен до 480 проверок — сценарии 38–40б и
+`localStorage`; `test-ui.py` расширен до 493 проверок — сценарии 38–40б и
 Node-харнессы; `check.cmd` exit 0; снимок пересобран). В `test/01-context.txt`
 исправлены адрес репозитория (`Aiqueue` вместо `Aiqueueqwen`) и дата среза;
 счётчик `открыто / закрыто: 0 / 87`, в `Что сделано.txt` — 92 записи
@@ -57,10 +58,17 @@ P4.001–P4.036). Затем по разборам `4.txt` и `5.txt` завед
 `Проверка фильтра AQ-031`); полный очищенный ответ раунда 2 сохранён через
 `POST /api/round/prompt` с `overwrite: true` в
 `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` (7 476 символов,
-эхо-шапки и карточек источников нет). `test-ui.py` расширен до 489 проверок
-(сценарии 38 и 39, Node-харнесс `ui-draft-harness.js`), `check.cmd` exit 0,
-снимок пересобран. Счётчик — `0 / 94`, в `Что сделано.txt` — 99 записей
-(AQ-001–AQ-032, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
+эхо-шапки и карточек источников нет). Затем по срезу `7.txt` закрыты
+AQ-033 (DOM-фильтр ловит вложенные `aria-hidden` «Ещё N»/«More N» и
+английские кнопки «Show all»/«Collapse», вложенные узлы исключаются, DOM
+восстанавливается в исходном порядке; Node-харнесс
+`ui-aq031-dom-harness.js` исполняет фактический `eval_expr` из `ui.py`),
+AQ-034 (`postJson` вызывает `clearDraft()` и после успешного
+`/api/round/auto`; `ui-draft-auto-harness.js`) и AQ-035 (пометка в
+исторической записи AQ-011). `test-ui.py` расширен до 493 проверок
+(сценарии 38 и 39, Node-харнессы `ui-draft-harness.js` и др.), `check.cmd`
+exit 0, снимок пересобран. Счётчик — `0 / 97`, в `Что сделано.txt` — 102
+записи (AQ-001–AQ-035, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
 P4.001–P4.036); `Анализ ИИ чатов` автоматически не генерируется.
 
 Обновлено 26.12.2026: к аудиту 25.12.2026 (оценка 8/10, закрыты P3.001–P3.010)
@@ -147,8 +155,8 @@ D:\ai-queue на момент среза 25.12.2026 — в эту копию run
 28.12.2026: P4.016, P4.017 закрыты живым CDP-прогоном Chrome 159 (коммит
 aa6d056), закрыты P3.001–P3.013, P4.001–P4.036, AQ-001–AQ-025. По разборам
 `4.txt`/`5.txt` 28.12.2026 заведены AQ-026–AQ-032; закрыты AQ-026–AQ-030 и
-AQ-032, затем живым Chrome CDP-прогоном закрыт AQ-031 — всего
-`открыто / закрыто: 0 / 94`.
+AQ-032, затем живым Chrome CDP-прогоном закрыт AQ-031; по срезу `7.txt`
+закрыты AQ-033–AQ-035 — всего `открыто / закрыто: 0 / 97`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -160,8 +168,9 @@ AQ-032, затем живым Chrome CDP-прогоном закрыт AQ-031 �
 соответственно 0 / 87 и 92 записи (AQ-001–AQ-025, P1.001–P1.014,
 P2.001–P2.004, P3.001–P3.013, P4.001–P4.036); затем по `4.txt`/`5.txt`
 заведены AQ-026–AQ-032 и закрыты AQ-026–AQ-030, AQ-032, а живым Chrome
-CDP-прогоном — AQ-031: сейчас `0 / 94` и 99 записей (AQ-001–AQ-032,
-P1.001–P1.014, P2.001–P2.004, P3.001–P3.013, P4.001–P4.036).
+CDP-прогоном — AQ-031; по `7.txt` заведены и закрыты AQ-033–AQ-035:
+сейчас `0 / 97` и 102 записи (AQ-001–AQ-035, P1.001–P1.014,
+P2.001–P2.004, P3.001–P3.013, P4.001–P4.036).
 
 ## 1. Назначение
 
@@ -200,7 +209,7 @@ Russian.` и задаёт режим только чтения, один из т
 |---|---|
 | `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, `[System.IO.File]::Replace` и retry `state.tsv`, `-LogMaxFiles` |
 | `test-feed.ps1` | Автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM), без LLM |
-| `test-ui.py` | HTTP-проверки `ui.py` без LLM (489 проверок): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
+| `test-ui.py` | HTTP-проверки `ui.py` без LLM (493 проверки): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
 | `check.cmd` | Единая команда проверки: `test-feed.ps1` + `py_compile` + `test-ui.py` + снимок `--check` |
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
@@ -210,7 +219,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `doctor.cmd` | Чеклист окружения (AQ-020, AQ-029): выбор `AI_QUEUE_ROOT` как в `start.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`), `[OK]/[WARN]/[FAIL]` для файлов, `python`/`node`/`opencode`, профиля Chrome и `/json/version`; exit 1 при `[FAIL]` |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `auto` (авто-этапы OpenCode → Google CDP → следующий раунд), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, `0 / 94`; закрытые перенесены в `Что сделано.txt`) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, `0 / 97`; закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -577,8 +586,12 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   `unusual traffic`, `recaptcha`, `Before you continue`, «Прежде чем перейти»)
   сразу ошибка «Google запросил капчу или подтверждение согласия»; перед
   чтением `innerText` контейнера ответа из DOM временно вырезаются служебные
-  элементы Google (AQ-031: `aria-hidden`-подпись «Ещё N», кнопки «Показать
-  все»/«Свернуть», панель карточек источников `.eFSEae`/`ul.hJYS7c`), затем
+  элементы Google (AQ-031/AQ-033: `aria-hidden="true"`-подписи «Ещё N»/
+  «More N» на любой глубине, включая вложенные теги, кнопки
+  `button,[role="button"]` с «Показать все»/«Свернуть»/«Show all»/«Collapse»
+  без учёта регистра, панель карточек источников `.eFSEae`/`ul.hJYS7c`;
+  вложенные кандидаты исключаются, после чтения DOM восстанавливается в
+  исходном порядке с учётом соседних удалённых узлов), затем
   кандидат чистится `dialog_clean_text("google", answer_text)` (AQ-011:
   отбрасываются эхо-строка «Ответ в режиме ИИ, исходный запрос: …», маркеры
   `[Начало выделения]`/`[Конец выделения]`, хвостовой блок
@@ -756,7 +769,8 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   сохраняется под прежним ключом, затем подставляется черновик нового
   контекста или `#body` очищается, если его нет; синхронизируется с
   `clearBody`/`pasteFromClipboard` через `input` и очищается после успешных
-  `/api/archive/save`, `/api/save`, `/api/round/prompt|analysis|next`.
+  `/api/archive/save`, `/api/save`, `/api/round/prompt|analysis|next|auto`
+  (AQ-034: `autoRoundForm()` больше не оставляет текст в `#body`).
 - Запуск `start-ui.cmd`: `@echo off`, `setlocal`, `cd /d "%~dp0"`; корень
   очереди — уже заданная `AI_QUEUE_ROOT`, иначе `D:\ai-queue` (если есть),
   иначе каталог скрипта `%~dp0` (печатается `AI_QUEUE_ROOT=...`), затем
@@ -1151,10 +1165,10 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), и P4.016/P4.017
 закрыты (коммит aa6d056, счётчик `0 / 70`).
 
-Проверено 28.12.2026 (AQ-008–AQ-032): `py_compile ui.py round.py test-ui.py`
+Проверено 28.12.2026 (AQ-008–AQ-035): `py_compile ui.py round.py test-ui.py`
 — exit 0; `python -B tools\build-test-snapshot.py` — снимок пересобран;
 `check.cmd` — exit 0 (`test-feed.ps1` exit 0, `test-ui.py` — «OK: test-ui.py
-прошёл все проверки (489)», снимок актуален). В сценариях 38–40б
+прошёл все проверки (493)», снимок актуален). В сценариях 38–40б
 проверены: `sanitize_base("note.txt") == "note"`, 200/409 `conflict: true`/
 `overwrite: true` для `/api/round/prompt`, `/api/round/analysis` и
 `/api/round/next` (первичный 200, тот же текст 200, 409 без изменения
@@ -1168,8 +1182,14 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 (соседний `.txt` в `inbox\` не изменён, не попал в `done\`/`state.tsv`);
 mock CDP «эхо-шапка → реальный ответ» (очистка `[Начало выделения]`/
 `[Конец выделения]` и хвоста `Источники`/`Sources`, «Источники» первой
-строкой не срезаются, содержательная строка `Ещё 2` сохраняется — AQ-031),
-сводка последних двух успешных ходов в
+строкой не срезаются, содержательная строка `Ещё 2` сохраняется — AQ-031;
+Node-харнесс `ui-aq031-dom-harness.js` исполняет фактический `eval_expr`
+из `ui.py` на модельном DOM, проверяет вложенные `aria-hidden`
+«Ещё N»/«More N», кнопки «Show all»/«Collapse», дедупликацию `.eFSEae`/
+`ul.hJYS7c`, сохранение «Ещё 2» и точное восстановление дерева — AQ-033;
+`ui-draft-auto-harness.js` проверяет `clearDraft()` после успешных шести
+URL, включая `/api/round/auto`, и отсутствие очистки при ошибке/чужом URL —
+AQ-034), сводка последних двух успешных ходов в
 `/json/new` и логе `t81`, фактический `--- prompt ---` без шаблона
 `dialog_prompt()`, пометка `[усечено до 1000 симв. для URL Google AI Mode]`
 в error и логе `t82` и 1000 символов в URL. Node-харнессы сценария 34:
@@ -1312,7 +1332,11 @@ mock CDP «эхо-шапка → реальный ответ» (очистка `
    все»/«Свернуть», панель источников) вырезаются из DOM, стабильность
    ответа увеличена до 3.0 с, битый
    `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` заменён полным
-   очищенным ответом (7 476 символов).
+   очищенным ответом (7 476 символов). AQ-033 расширил DOM-вырезку на
+   вложенные `aria-hidden` «Ещё N»/«More N» и английские кнопки
+   «Show all»/«Collapse» с восстановлением порядка DOM, AQ-034 добавил
+   `/api/round/auto` в очистку черновика после успешного `postJson`, AQ-035
+   дополнил историческую запись AQ-011 перекрёстной пометкой.
 
 ==============================================================================
 02-structure.txt
@@ -1327,20 +1351,20 @@ mock CDP «эхо-шапка → реальный ответ» (очистка `
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 74659 | 771 | нет | `77a826714c3746211880ceddce06fb42c3aeabac2b5fb57625ad8076dd424645` |
+| `README.md` | 76104 | 786 | нет | `15c3438b1dca40e744e195b1a8c947efc371239ca4cea0f275f5f2df40862b2b` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
 | `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
-| `test-ui.py` | 169951 | 2721 | нет | `bbbd1f347e4e17b4a2e2858c795699c372000b54ad0175980378638cfb90ce17` |
+| `test-ui.py` | 177825 | 2898 | нет | `2274e703abc44aacfc20a1318470f3276cf90ad8d93ae1426aa4cbf33645a69f` |
 | `opencode.jsonc` | 4702 | 64 | нет | `597589855c0e9b2e216825a794bf7e8d41b6d2768120b434f38798f7ac7678b0` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `start.cmd` | 616 | 23 | нет | `e2f518e2a4bcde7ba1608330f12a71c115817db079cc54b4956e525968ffaf3d` |
 | `doctor.cmd` | 1196 | 43 | нет | `4a3ee6be163049787f460c9a99b76bb9c6641884c1bfe692d1ab5e8e3a5c05c5` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 185238 | 4222 | нет | `8a544c7fd1d6cd85e7420823543dca5902d293c8004e511b89e550fc8f724c1f` |
+| `ui.py` | 186244 | 4238 | нет | `cbfa10652e23c9084fe0d58c70eea85bc5b9f519144543f86d8ec39dc688d4c5` |
 | `round.py` | 19194 | 457 | нет | `d48f2f72384c8af828ed871c80a9519135f4fe591c629b84088112f778e77731` |
-| `Что доделать.txt` | 683 | 8 | нет | `8d52ec0f6fc286e36232586cf0308ea9e947954cffa2951cf846ce3b1aec00f6` |
-| `Что сделано.txt` | 102059 | 132 | нет | `dd29dd11aa8e9356f46a2713c2414b9317b00cef1d9c6f01b5d168d5e2fb7437` |
+| `Что доделать.txt` | 518 | 8 | нет | `fa111c4677ab86504d4c787388cee62d956bbf08e61e05cc4ebfaa64a29a8cbe` |
+| `Что сделано.txt` | 105175 | 138 | нет | `eea27024d7687173c8e795c9d43d7677c3591d3cdcb57f3080ca167a618fcae4` |
 
 ## Служебные файлы
 
@@ -3439,7 +3463,7 @@ async function postJson(url, payload){
       setMsg(data.message || `HTTP ${r.status}`);
       return;
     }
-    if (['/api/archive/save', '/api/save', '/api/round/prompt', '/api/round/analysis', '/api/round/next'].indexOf(url) >= 0) {
+    if (['/api/archive/save', '/api/save', '/api/round/prompt', '/api/round/analysis', '/api/round/next', '/api/round/auto'].indexOf(url) >= 0) {
       if (typeof clearDraft === 'function') clearDraft();
     }
     setMsg(data.message || JSON.stringify(data, null, 2));
@@ -5290,12 +5314,16 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
         req_id = 0
         stable_text = None
         stable_at = 0.0
-        # AQ-031: служебные элементы выдачи убираем на уровне DOM, а не
+        # AQ-031/AQ-033: служебные элементы выдачи убираем на уровне DOM, а не
         # регуляркой по тексту ответа: содержательная строка «Ещё 2» в ответе
         # должна сохраняться. Убираем только элементы интерфейса:
-        #   - «Ещё N» — aria-hidden-подпись кнопки сворачивания;
-        #   - «Показать все»/«Свернуть» — кнопки панели источников;
+        #   - «Ещё N»/«More N» — aria-hidden-подпись кнопки сворачивания
+        #     (в том числе с вложенными тегами внутри);
+        #   - «Показать все»/«Свернуть»/«Show all»/«Collapse» — кнопки
+        #     панели источников (включая role="button");
         #   - панель карточек источников (.eFSEae / ul.hJYS7c).
+        # После чтения innerText узлы возвращаются на прежние места с учётом
+        # соседних удалённых узлов, чтобы порядок DOM не менялся.
         eval_expr = (
             "(() => {"
             " const el = document.querySelector("
@@ -5305,22 +5333,34 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
             "  const cand = [];"
             "  for (const n of el.querySelectorAll('.eFSEae, ul.hJYS7c')) cand.push(n);"
             "  for (const n of el.querySelectorAll('button,[role=\"button\"]')) {"
-            "   const bt = (n.innerText || n.textContent || '').trim();"
-            "   if (bt === 'Показать все' || bt === 'Свернуть') cand.push(n);"
+            "   const bt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();"
+            "   if (/^(Показать все|Свернуть|Show all|Collapse)$/i.test(bt)) cand.push(n);"
             "  }"
-            "  for (const n of el.querySelectorAll('span,div')) {"
-            "   const t = (n.textContent || '').trim();"
-            "   if (!n.children.length && n.getAttribute('aria-hidden') === 'true'"
-            "       && /^Ещё\\s+\\d+$/.test(t)) cand.push(n);"
+            "  for (const n of el.querySelectorAll('[aria-hidden=\"true\"]')) {"
+            "   const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();"
+            "   if (/^(Ещё|More)\\s+\\d+$/i.test(t)) cand.push(n);"
             "  }"
             "  const nodes = cand.filter((n, i) =>"
             "    cand.indexOf(n) === i && !cand.some((m) => m !== n && m.contains(n)));"
             "  if (nodes.length) {"
             "   const saved = nodes.map(n => [n, n.parentNode, n.nextSibling]);"
+            "   const removed = new Set(nodes);"
             "   for (const [n] of saved) { if (n.parentNode) n.parentNode.removeChild(n); }"
             "   try { answer = el.innerText; }"
             "   finally {"
-            "    for (const [n, p, next] of saved) { if (p) p.insertBefore(n, next); }"
+            "    const placed = new Set();"
+            "    const restore = (entry) => {"
+            "     if (placed.has(entry[0])) return;"
+            "     placed.add(entry[0]);"
+            "     const [n, p, next] = entry;"
+            "     if (!p) return;"
+            "     if (next && removed.has(next)) {"
+            "      const ne = saved.find(x => x[0] === next);"
+            "      if (ne) restore(ne);"
+            "     }"
+            "     p.insertBefore(n, next && next.parentNode === p ? next : null);"
+            "    };"
+            "    for (const entry of saved) restore(entry);"
             "   }"
             "  }"
             " }"
@@ -8849,6 +8889,8 @@ def main():
            and archive_html.count("dialogExport('txt')") == 1
            and "Скачать .md" in archive_html and "Скачать .txt" in archive_html,
            "P4.022: нет кнопок скачивания .md/.txt")
+        ok("'/api/round/auto'].indexOf(url) >= 0" in archive_html,
+           "AQ-034: postJson не вызывает clearDraft() после успешного /api/round/auto")
         ok('id="dlg-state"' in queue_html and "dialog_running" in queue_html
            and "refreshActivity" in queue_html
            and "setInterval(refreshActivity, 3000)" in queue_html,
@@ -9055,6 +9097,44 @@ console.log('SCROLL_OK');
                                      encoding="utf-8", errors="replace")
                 ok(r_h.returncode == 0 and marker in r_h.stdout,
                    f"{hname}: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
+            part_post = archive_html[archive_html.index("async function postJson"):
+                                      archive_html.index("async function exportQuarantine")]
+            post_js = r'''
+let cleared = 0;
+let fetchedStatus = 200;
+let pollTimer = null;
+function setMsg(t){}
+function clearDraft(){ cleared += 1; }
+async function loadArchive(){}
+global.fetch = async (url, opts) => ({
+  status: fetchedStatus,
+  ok: fetchedStatus >= 200 && fetchedStatus < 300,
+  json: async () => ({message: 'ok'})
+});
+''' + part_post + r'''
+(async () => {
+  for (const url of ['/api/archive/save', '/api/save', '/api/round/prompt',
+                     '/api/round/analysis', '/api/round/next', '/api/round/auto']) {
+    fetchedStatus = 200;
+    await postJson(url, {});
+  }
+  if (cleared !== 6) throw new Error('clearDraft not called for success: ' + cleared);
+  fetchedStatus = 200;
+  await postJson('/api/other', {});
+  if (cleared !== 6) throw new Error('clearDraft called for unknown URL');
+  fetchedStatus = 400;
+  await postJson('/api/round/auto', {});
+  if (cleared !== 6) throw new Error('clearDraft called for failed /api/round/auto');
+  console.log('DRAFT_AUTO_OK');
+})().catch(e => { console.error(e); process.exit(2); });
+'''
+            hfile = dlg_log_dir / "ui-draft-auto-harness.js"
+            hfile.write_text(post_js, encoding="utf-8", newline="\n")
+            r_h = subprocess.run([node, str(hfile)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            ok(r_h.returncode == 0 and "DRAFT_AUTO_OK" in r_h.stdout,
+               f"AQ-034 ui-draft-auto-harness.js: rc={r_h.returncode} "
+               f"{r_h.stdout.strip()} {r_h.stderr[:400]}")
 
         # 35. Понятная ошибка при отсутствии каталога ROOT вместо [WinError 267]
         missing_root = tmp / "no-such-queue-root"
@@ -10056,6 +10136,143 @@ console.log('PATH_OK');
             q_t82 = target_t82.split("q=", 1)[1].split("&udm=50", 1)[0]
             ok(len(q_t82) == 1000,
                f"40б: в URL Google ушло {len(q_t82)} симв. вместо 1000")
+
+            # 40б. AQ-033: Node-харнесс исполняет фактический eval_expr из
+            # ui.py на модельном DOM: вложенные aria-hidden «Ещё N»/«More N»,
+            # английские кнопки Show all/Collapse, дедупликация вложенных
+            # узлов, сохранение содержательного «Ещё 2» и точное
+            # восстановление дерева (включая соседние удалённые узлы).
+            if node:
+                ui_src = (HERE / "ui.py").read_text(encoding="utf-8")
+                m_expr = re.search(
+                    r"eval_expr\s*=\s*\(\s*(.*?)\s*\)\s*\n\s*while True:",
+                    ui_src,
+                    re.S,
+                )
+                ok(m_expr is not None,
+                   "AQ-033: не найден eval_expr в dialog_google_cdp_turn")
+                if m_expr is not None:
+                    expr_code = eval(
+                        "(" + m_expr.group(1) + ")",
+                        {
+                            "json": json,
+                            "DIALOG_GOOGLE_ANSWER_SELECTOR":
+                                ui.DIALOG_GOOGLE_ANSWER_SELECTOR,
+                        },
+                    )
+                    dom_js = (r'''
+function syncSiblings(p){
+  for (let i = 0; i < p.children.length; i++){
+    p.children[i].nextSibling = p.children[i + 1] || null;
+  }
+}
+function mk(tag, attrs, text, children){
+  const n = {
+    tag, attrs: attrs || {}, _text: text || '', children: [],
+    parentNode: null, nextSibling: null,
+    getAttribute(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    contains(other){
+      if (other === this) return true;
+      return this.children.some(c => c.contains(other));
+    },
+    removeChild(child){
+      const i = this.children.indexOf(child);
+      if (i >= 0) { this.children.splice(i, 1); child.parentNode = null; syncSiblings(this); }
+    },
+    insertBefore(child, ref){
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const i = ref ? this.children.indexOf(ref) : -1;
+      this.children.splice(i < 0 ? this.children.length : i, 0, child);
+      child.parentNode = this;
+      syncSiblings(this);
+    },
+    get textContent(){
+      return this._text + this.children.map(c => c.textContent).join('');
+    },
+    get innerText(){
+      if (!this.children.length) return this._text;
+      return this.children.map(c => c.innerText).filter(Boolean).join('\n');
+    },
+    querySelectorAll(sel){
+      const parts = sel.split(',').map(s => s.trim());
+      const out = [];
+      const walk = node => {
+        for (const c of node.children){
+          const hit = parts.some(p => {
+            if (p === '.eFSEae') return (c.attrs.class || '').split(/\s+/).includes('eFSEae');
+            if (p === 'ul.hJYS7c') return c.tag === 'ul' && (c.attrs.class || '').split(/\s+/).includes('hJYS7c');
+            if (p === 'button') return c.tag === 'button';
+            if (p === '[role="button"]') return c.attrs.role === 'button';
+            if (p === '[aria-hidden="true"]') return c.attrs['aria-hidden'] === 'true';
+            return false;
+          });
+          if (hit) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  };
+  for (const c of (children || [])){ n.children.push(c); c.parentNode = n; }
+  syncSiblings(n);
+  return n;
+}
+function snap(n){
+  return {tag: n.tag, attrs: n.attrs, text: n._text,
+          children: n.children.map(snap)};
+}
+const root = mk('div', {class: 'answer'}, '', [
+  mk('p', {}, 'Ещё 2'),
+  mk('p', {}, 'Проверка фильтра AQ-031'),
+  mk('span', {'aria-hidden': 'true'}, '', [
+    mk('span', {}, 'Ещё\u00a04')
+  ]),
+  mk('span', {'aria-hidden': 'true'}, '', [
+    mk('span', {'aria-hidden': 'true'}, 'More 5')
+  ]),
+  mk('button', {}, '', [mk('span', {}, 'Show all')]),
+  mk('div', {role: 'button'}, 'Collapse'),
+  mk('button', {}, 'Показать все'),
+  mk('div', {class: 'eFSEae'}, '', [
+    mk('ul', {class: 'hJYS7c'}, '', [mk('li', {}, 'карточка источника')])
+  ]),
+  mk('p', {}, 'Хвост ответа')
+]);
+const before = JSON.stringify(snap(root));
+const countBefore = root.children.length;
+global.location = {href: 'https://google.com'};
+global.document = {
+  body: {innerText: 'body'},
+  querySelector: sel => sel === '__ANSWER_SELECTOR__' ? root : null
+};
+const res = ''' + expr_code + r''';
+const expected = 'Ещё 2\nПроверка фильтра AQ-031\nХвост ответа';
+if (res.answer !== expected)
+  throw new Error('bad answer: ' + JSON.stringify(res.answer));
+if (root.children.length !== countBefore)
+  throw new Error('DOM nodes not restored: ' + root.children.length + ' vs ' + countBefore);
+if (JSON.stringify(snap(root)) !== before)
+  throw new Error('DOM structure/order changed: ' + JSON.stringify(snap(root)));
+const kids = root.children;
+if (kids.some((c, i) => c.nextSibling !== (kids[i + 1] || null)))
+  throw new Error('nextSibling chain broken');
+console.log('AQ031_DOM_OK');
+''').replace("__ANSWER_SELECTOR__", json.dumps(ui.DIALOG_GOOGLE_ANSWER_SELECTOR)[1:-1])
+                    dom_file = dlg_log_dir / "ui-aq031-dom-harness.js"
+                    dom_file.write_text(dom_js, encoding="utf-8", newline="\n")
+                    r_dom = subprocess.run(
+                        [node, str(dom_file)],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    ok(
+                        r_dom.returncode == 0 and "AQ031_DOM_OK" in r_dom.stdout,
+                        f"AQ-033 ui-aq031-dom-harness.js: rc={r_dom.returncode} "
+                        f"{r_dom.stdout.strip()} {r_dom.stderr[:400]}",
+                    )
             os.environ["FAKE_OPENCODE_MODE"] = ""
         finally:
             cdp_stop.set()
@@ -10385,12 +10602,19 @@ OpenCode в режиме только чтения и раскладывает �
   в `done\`/`state.tsv`. Сценарий 40б: mock CDP «эхо-шапка → реальный ответ»,
   очистка `[Начало выделения]`/`[Конец выделения]` и хвоста
   `Источники`/`Sources` (не отсекается, если стоит первой строкой),
-  AQ-031: содержательная строка «Ещё 2» сохраняется (регулярка
-  `^\s*Ещё\s+\d+\s*$` из `dialog_clean_text` удалена, служебные «Ещё N»,
-  «Показать все»/«Свернуть» и панель источников `.eFSEae`/`ul.hJYS7c`
-  убираются на уровне DOM), сводка последних двух успешных ходов в
-  `/json/new` и логе `t81`, `--- prompt ---` содержит фактически
-  отправленный текст, пометка усечения
+  AQ-031/AQ-033: содержательная строка «Ещё 2» сохраняется (регулярка
+  `^\s*Ещё\s+\d+\s*$` из `dialog_clean_text` удалена, служебные «Ещё N»/
+  «More N» с `aria-hidden`, «Показать все»/«Свернуть»/«Show all»/«Collapse»
+  и панель источников `.eFSEae`/`ul.hJYS7c` убираются на уровне DOM;
+  вложенные `aria-hidden` и вложенные узлы обрабатываются, DOM
+  восстанавливается в исходном порядке; Node-харнесс
+  `ui-aq031-dom-harness.js` исполняет фактический `eval_expr` из `ui.py`
+  на модельном DOM и сохраняет ответ из трёх строк («Ещё 2», «Проверка
+  фильтра AQ-031», «Хвост ответа»)), AQ-034: `postJson` очищает черновик и после успешного
+  `/api/round/auto` (`ui-draft-auto-harness.js`, маркер `DRAFT_AUTO_OK`:
+  очистка для шести URL, без очистки для чужого URL и ошибки 400),
+  сводка последних двух успешных ходов в `/json/new` и логе `t81`,
+  `--- prompt ---` содержит фактически отправленный текст, пометка усечения
   `[усечено до 1000 симв. для URL Google AI Mode]` в error и логе `t82`.
   Node-харнессы UX-помощников (AQ-024, AQ-027): `ui-draft-harness.js`
   (`UX_HELPERS_OK` — `draftKey`/`saveDraft`/`restoreDraft`/`clearDraft`,
@@ -10400,7 +10624,7 @@ OpenCode в режиме только чтения и раскладывает �
   `textContent` через `navigator.clipboard.writeText` без двойной обёртки),
   `ui-scroll-harness.js` (`SCROLL_OK` — `dialogRender` прокручивает вниз
   только у нижней границы `<= 32` px и не дёргает при чтении выше).
-  Временный каталог удаляется; всего 489 проверок.
+  Временный каталог удаляется; всего 493 проверки.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -10472,7 +10696,9 @@ OpenCode в режиме только чтения и раскладывает �
   загружается черновик нового контекста или `#body` очищается, если его нет;
   синхронизируется с `clearBody`/`pasteFromClipboard` через `input` и
   очищается после успешных `/api/archive/save`, `/api/save`,
-  `/api/round/prompt`, `/api/round/analysis`, `/api/round/next`. Автоскролл
+  `/api/round/prompt`, `/api/round/analysis`, `/api/round/next`,
+  `/api/round/auto` (AQ-034: `autoRoundForm()` больше не оставляет текст в
+  `#body`). Автоскролл
   `#dlg-out` в `dialogRender()` срабатывает только у нижней границы
   (`scrollHeight - scrollTop - clientHeight <= 32`).
   Все записи файлов атомарные (tmp + `os.replace`), запросы с чужим `Host`
@@ -10908,10 +11134,14 @@ DevTools Protocol: Python (только stdlib — минимальный кли
 `Источники`/`Sources` (хвост отсекается только при наличии содержательного
 текста выше, чтобы не срезать ответ целиком); строки `Ещё <N>` в тексте
 больше не фильтруются, чтобы не удалять содержательный ответ вида «Ещё 2»
-(AQ-031). Служебные элементы Google («Ещё N» с `aria-hidden="true"`, кнопки
-«Показать все»/«Свернуть», панель карточек источников `.eFSEae`/`ul.hJYS7c`)
+(AQ-031). Служебные элементы Google (подписи «Ещё N»/«More N» с
+`aria-hidden="true"` на любой глубине, в том числе с вложенными тегами;
+кнопки «Показать все»/«Свернуть»/«Show all»/«Collapse», включая
+`role="button"`; панель карточек источников `.eFSEae`/`ul.hJYS7c`)
 вырезаются в `Runtime.evaluate` на уровне DOM перед чтением `innerText`
-контейнера ответа. Готовность ответа в `dialog_google_cdp_turn()`
+контейнера ответа; вложенные кандидаты исключаются, а после чтения DOM
+восстанавливается в исходном порядке с учётом соседних удалённых узлов
+(AQ-033). Готовность ответа в `dialog_google_cdp_turn()`
 проверяется по уже очищенному тексту (>= 20 символов), чтобы эхо-шапка
 запроса не засчиталась за ответ.
 Ограничения: `DIALOG_GOOGLE_CDP_URL` принимается только loopback —
@@ -10967,8 +11197,10 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 (7 475 символов после стабилизации 3.0 с, без панели источников) сохранён
 через `POST /api/round/prompt` с `overwrite: true` в
 `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` (7 476 символов с
-переводом строки, эхо-шапки и карточек источников нет); AQ-031 закрыт,
-`test-ui.py` — 489 проверок, `check.cmd` — exit 0, счётчик `0 / 94`.
+переводом строки, эхо-шапки и карточек источников нет); AQ-031 закрыт (на
+тот момент 489 проверок, `0 / 94`), затем по срезу `7.txt` закрыты
+AQ-033–AQ-035: `test-ui.py` — 493 проверки, `check.cmd` — exit 0, счётчик
+`0 / 97`.
 
 ## Модель угроз и приватность
 
@@ -11041,9 +11273,9 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 # Что доделать — очередь D:\ai-queue
 
 Срез: 28.12.2026.
-Открыто / закрыто: 0 / 94. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 0 / 97. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
-Источники: `E:\Анализ Aiqueue\281226\Промты гугл ИИ\4.txt` и `5.txt` (разбор среза AQ-009–AQ-025 от 28.12.2026). AQ-026–AQ-030, AQ-032 и AQ-031 (живой Chrome CDP-прогон 28.12.2026, фильтр «Ещё N» и замена `Промты гугл\2\2.txt`) закрыты 28.12.2026 и перенесены в `Что сделано.txt`.
+Источник: `E:\Анализ Aiqueue\281226\Промты гугл ИИ\7.txt` (срез по AQ-031, коммит `913423e`). AQ-033–AQ-035 закрыты 28.12.2026 и перенесены в `Что сделано.txt`.
 
 Открытых пунктов нет.
 
@@ -11053,6 +11285,12 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 # Что сделано — очередь D:\ai-queue
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
+
+28.12.2026 — AQ-033 — `ui.py` `dialog_google_cdp_turn`: DOM-вырезка AQ-031 расширена — `aria-hidden="true"`-подписи «Ещё N»/«More N» ищутся на любой глубине (нормализация `\s+`, включая NBSP) и с вложенными тегами, кнопки `button,[role="button"]` ловят «Показать все»/«Свернуть»/«Show all»/«Collapse» без учёта регистра, кандидаты дедуплицируются и исключают вложенные узлы, а восстановление DOM идёт с учётом соседних удалённых узлов (рекурсивный `restore` по `nextSibling`, без `insertBefore` на отсутствующий ref); содержательная строка «Ещё 2» без `aria-hidden` сохраняется; в `test-ui.py` сценарий 40б запускает Node-харнесс `ui-aq031-dom-harness.js`, который берёт фактический `eval_expr` из исходника `ui.py`, исполняет его на модельном DOM (вложенные `aria-hidden`, `More 5`, `Show all`, `Collapse`, `.eFSEae`/`ul.hJYS7c`) и проверяет ответ `Ещё 2\nПроверка фильтра AQ-031\nХвост ответа`, неизменность структуры/порядка и `nextSibling` (маркер `AQ031_DOM_OK`).
+
+28.12.2026 — AQ-034 — `ui.py` `HTML_ARCHIVE` `postJson`: `/api/round/auto` добавлен в список URL, после успешного ответа которых вызывается `clearDraft()`, поэтому `autoRoundForm()` больше не оставляет текст в `#body`; в `test-ui.py` добавлены проверка списка и Node-харнесс `ui-draft-auto-harness.js` (`DRAFT_AUTO_OK`: черновик очищается после успешных `/api/archive/save`, `/api/save`, `/api/round/prompt`, `/api/round/analysis`, `/api/round/next`, `/api/round/auto`, не очищается для неизвестного URL и при ошибке 400 `/api/round/auto`).
+
+28.12.2026 — AQ-035 — `Что сделано.txt`: историческая запись AQ-011 дополнена перекрёстной пометкой `[Уточнено в AQ-031: …]` о том, что регулярка `Ещё <N>` удалена из `DIALOG_GOOGLE_JUNK_RES`, служебные элементы вырезаются на уровне DOM, живой Chrome CDP-прогон выполнен 28.12.2026 и `Промты гугл\2\2.txt` обновлён очищенным ответом; доказательство: запись AQ-011 и снимок `test/`.
 
 28.12.2026 — AQ-031 — `ui.py`: из `DIALOG_GOOGLE_JUNK_RES` удалена регулярка `^\s*Ещё\s+\d+\s*$`, удалявшая содержательную строку ответа «Ещё 2»; служебные элементы Google теперь вырезаются в `Runtime.evaluate` на уровне DOM (`aria-hidden`-подпись «Ещё N», кнопки «Показать все»/«Свернуть», панель карточек источников `.eFSEae`/`ul.hJYS7c`), а в `dialog_google_cdp_turn()` стабильность очищенного ответа ждётся 3.0 с (`DIALOG_GOOGLE_STABLE_SEC`) вместо 1.0 с — иначе возвращалось только вступление до паузы стриминга AI Mode; в `test-ui.py` сценарий 40б сохраняет «Ещё 2», добавлена проверка AQ-031 (эхо-шапка + «Ещё 2» → `Ещё 2\nПроверка фильтра AQ-031`, всего 489 проверок); живой Chrome CDP-прогон 28.12.2026 (Chrome 159.0.8154.113, `doctor.cmd`: CDP `http://127.0.0.1:9222` — `[OK]`, `opencode not found in PATH` — `[FAIL]`): `round.py dialog --order google --max-turns 1` на вопросе про две строки дал свежий `2026-12-28_09-52-20_297__18888_t01_google.log` с `--- output ---` «Ещё 2» и «Проверка фильтра AQ-031»; полный очищенный ответ на промт `Вердикт opencode\1\1.google.txt` (7 475 символов, без панели источников) сохранён через `POST /api/round/prompt` с `overwrite: true` в `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` (7 476 символов, эхо-шапки нет); обновлены `README.md`, `test/01-context.txt`, `Что доделать.txt` (`0 / 94`), `Что сделано.txt` (99 записей) и снимок `test/`; доказательство: `test-ui.py` — 489 проверок, `check.cmd` — exit 0, `build-test-snapshot.py --check` — OK.
 
@@ -11072,7 +11310,7 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 
 28.12.2026 — AQ-010 — `ui.py`: `_write_round_file()`, `overwrite` в `save_round_prompt()`/`save_round_analysis()` и `/api/round/prompt|analysis`; одинаковый текст идемпотентен (200), другой без `overwrite=true` → 409 `conflict: true` без изменения старого файла, с `overwrite=true` → 200; UI `postJson` при 409 `conflict` спрашивает `confirm()` и повторяет с `overwrite: true`; доказательство: сценарий 38 `test-ui.py` (prompt и analysis: 200/409/overwrite, старый текст сохранён при 409).
 
-28.12.2026 — AQ-011 — `ui.py`: `DIALOG_GOOGLE_JUNK_RES` отбрасывает эхо-строку «Ответ в режиме ИИ, исходный запрос: …», маркеры `[Начало выделения]`/`[Конец выделения]`, строку `Ещё <N>`; `DIALOG_GOOGLE_SOURCES_RE` отсекает хвост `Источники`/`Sources` только при наличии содержательного текста выше; готовность в `dialog_google_cdp_turn()` считается по уже очищенному тексту (>= 20 симв.); доказательство: сценарий 40б `test-ui.py` (mock CDP «эхо-шапка → реальный ответ», «Источники» первой строкой не срезаются); живой прогон после доводки и замена битого `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` не выполнялись — нужен реальный Chrome CDP.
+28.12.2026 — AQ-011 — `ui.py`: `DIALOG_GOOGLE_JUNK_RES` отбрасывает эхо-строку «Ответ в режиме ИИ, исходный запрос: …», маркеры `[Начало выделения]`/`[Конец выделения]`, строку `Ещё <N>`; `DIALOG_GOOGLE_SOURCES_RE` отсекает хвост `Источники`/`Sources` только при наличии содержательного текста выше; готовность в `dialog_google_cdp_turn()` считается по уже очищенному тексту (>= 20 симв.); доказательство: сценарий 40б `test-ui.py` (mock CDP «эхо-шапка → реальный ответ», «Источники» первой строкой не срезаются); живой прогон после доводки и замена битого `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` не выполнялись — нужен реальный Chrome CDP. [Уточнено в AQ-031: регулярка `Ещё <N>` удалена из `DIALOG_GOOGLE_JUNK_RES`, служебные элементы вырезаются на уровне DOM, живой Chrome CDP-прогон выполнен 28.12.2026 и `Промты гугл\2\2.txt` обновлён очищенным ответом.]
 
 28.12.2026 — AQ-012 — `ui.py` `HTML_ARCHIVE`: `suggestNextRound()` подставляет максимум по проекту + 1, если поле не правили вручную (`ROUND_TOUCHED`); `#path-preview`/`updatePathPreview()` показывают итоговые пути промта и анализа; `normBaseClient()` нормализует `base` со срезом `.txt`; обновление при вводе/смене проекта/раунда/модели; доказательство: Node-харнесс `ui-path-harness.js` и сценарий 38 `test-ui.py`.
 

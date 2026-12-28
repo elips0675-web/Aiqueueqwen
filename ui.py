@@ -831,7 +831,7 @@ async function postJson(url, payload){
       setMsg(data.message || `HTTP ${r.status}`);
       return;
     }
-    if (['/api/archive/save', '/api/save', '/api/round/prompt', '/api/round/analysis', '/api/round/next'].indexOf(url) >= 0) {
+    if (['/api/archive/save', '/api/save', '/api/round/prompt', '/api/round/analysis', '/api/round/next', '/api/round/auto'].indexOf(url) >= 0) {
       if (typeof clearDraft === 'function') clearDraft();
     }
     setMsg(data.message || JSON.stringify(data, null, 2));
@@ -2682,12 +2682,16 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
         req_id = 0
         stable_text = None
         stable_at = 0.0
-        # AQ-031: служебные элементы выдачи убираем на уровне DOM, а не
+        # AQ-031/AQ-033: служебные элементы выдачи убираем на уровне DOM, а не
         # регуляркой по тексту ответа: содержательная строка «Ещё 2» в ответе
         # должна сохраняться. Убираем только элементы интерфейса:
-        #   - «Ещё N» — aria-hidden-подпись кнопки сворачивания;
-        #   - «Показать все»/«Свернуть» — кнопки панели источников;
+        #   - «Ещё N»/«More N» — aria-hidden-подпись кнопки сворачивания
+        #     (в том числе с вложенными тегами внутри);
+        #   - «Показать все»/«Свернуть»/«Show all»/«Collapse» — кнопки
+        #     панели источников (включая role="button");
         #   - панель карточек источников (.eFSEae / ul.hJYS7c).
+        # После чтения innerText узлы возвращаются на прежние места с учётом
+        # соседних удалённых узлов, чтобы порядок DOM не менялся.
         eval_expr = (
             "(() => {"
             " const el = document.querySelector("
@@ -2697,22 +2701,34 @@ def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_questi
             "  const cand = [];"
             "  for (const n of el.querySelectorAll('.eFSEae, ul.hJYS7c')) cand.push(n);"
             "  for (const n of el.querySelectorAll('button,[role=\"button\"]')) {"
-            "   const bt = (n.innerText || n.textContent || '').trim();"
-            "   if (bt === 'Показать все' || bt === 'Свернуть') cand.push(n);"
+            "   const bt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();"
+            "   if (/^(Показать все|Свернуть|Show all|Collapse)$/i.test(bt)) cand.push(n);"
             "  }"
-            "  for (const n of el.querySelectorAll('span,div')) {"
-            "   const t = (n.textContent || '').trim();"
-            "   if (!n.children.length && n.getAttribute('aria-hidden') === 'true'"
-            "       && /^Ещё\\s+\\d+$/.test(t)) cand.push(n);"
+            "  for (const n of el.querySelectorAll('[aria-hidden=\"true\"]')) {"
+            "   const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();"
+            "   if (/^(Ещё|More)\\s+\\d+$/i.test(t)) cand.push(n);"
             "  }"
             "  const nodes = cand.filter((n, i) =>"
             "    cand.indexOf(n) === i && !cand.some((m) => m !== n && m.contains(n)));"
             "  if (nodes.length) {"
             "   const saved = nodes.map(n => [n, n.parentNode, n.nextSibling]);"
+            "   const removed = new Set(nodes);"
             "   for (const [n] of saved) { if (n.parentNode) n.parentNode.removeChild(n); }"
             "   try { answer = el.innerText; }"
             "   finally {"
-            "    for (const [n, p, next] of saved) { if (p) p.insertBefore(n, next); }"
+            "    const placed = new Set();"
+            "    const restore = (entry) => {"
+            "     if (placed.has(entry[0])) return;"
+            "     placed.add(entry[0]);"
+            "     const [n, p, next] = entry;"
+            "     if (!p) return;"
+            "     if (next && removed.has(next)) {"
+            "      const ne = saved.find(x => x[0] === next);"
+            "      if (ne) restore(ne);"
+            "     }"
+            "     p.insertBefore(n, next && next.parentNode === p ? next : null);"
+            "    };"
+            "    for (const entry of saved) restore(entry);"
             "   }"
             "  }"
             " }"

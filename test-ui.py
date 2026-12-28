@@ -1455,6 +1455,8 @@ def main():
            and archive_html.count("dialogExport('txt')") == 1
            and "Скачать .md" in archive_html and "Скачать .txt" in archive_html,
            "P4.022: нет кнопок скачивания .md/.txt")
+        ok("'/api/round/auto'].indexOf(url) >= 0" in archive_html,
+           "AQ-034: postJson не вызывает clearDraft() после успешного /api/round/auto")
         ok('id="dlg-state"' in queue_html and "dialog_running" in queue_html
            and "refreshActivity" in queue_html
            and "setInterval(refreshActivity, 3000)" in queue_html,
@@ -1661,6 +1663,44 @@ console.log('SCROLL_OK');
                                      encoding="utf-8", errors="replace")
                 ok(r_h.returncode == 0 and marker in r_h.stdout,
                    f"{hname}: rc={r_h.returncode} {r_h.stdout.strip()} {r_h.stderr[:400]}")
+            part_post = archive_html[archive_html.index("async function postJson"):
+                                      archive_html.index("async function exportQuarantine")]
+            post_js = r'''
+let cleared = 0;
+let fetchedStatus = 200;
+let pollTimer = null;
+function setMsg(t){}
+function clearDraft(){ cleared += 1; }
+async function loadArchive(){}
+global.fetch = async (url, opts) => ({
+  status: fetchedStatus,
+  ok: fetchedStatus >= 200 && fetchedStatus < 300,
+  json: async () => ({message: 'ok'})
+});
+''' + part_post + r'''
+(async () => {
+  for (const url of ['/api/archive/save', '/api/save', '/api/round/prompt',
+                     '/api/round/analysis', '/api/round/next', '/api/round/auto']) {
+    fetchedStatus = 200;
+    await postJson(url, {});
+  }
+  if (cleared !== 6) throw new Error('clearDraft not called for success: ' + cleared);
+  fetchedStatus = 200;
+  await postJson('/api/other', {});
+  if (cleared !== 6) throw new Error('clearDraft called for unknown URL');
+  fetchedStatus = 400;
+  await postJson('/api/round/auto', {});
+  if (cleared !== 6) throw new Error('clearDraft called for failed /api/round/auto');
+  console.log('DRAFT_AUTO_OK');
+})().catch(e => { console.error(e); process.exit(2); });
+'''
+            hfile = dlg_log_dir / "ui-draft-auto-harness.js"
+            hfile.write_text(post_js, encoding="utf-8", newline="\n")
+            r_h = subprocess.run([node, str(hfile)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            ok(r_h.returncode == 0 and "DRAFT_AUTO_OK" in r_h.stdout,
+               f"AQ-034 ui-draft-auto-harness.js: rc={r_h.returncode} "
+               f"{r_h.stdout.strip()} {r_h.stderr[:400]}")
 
         # 35. Понятная ошибка при отсутствии каталога ROOT вместо [WinError 267]
         missing_root = tmp / "no-such-queue-root"
@@ -2662,6 +2702,143 @@ console.log('PATH_OK');
             q_t82 = target_t82.split("q=", 1)[1].split("&udm=50", 1)[0]
             ok(len(q_t82) == 1000,
                f"40б: в URL Google ушло {len(q_t82)} симв. вместо 1000")
+
+            # 40б. AQ-033: Node-харнесс исполняет фактический eval_expr из
+            # ui.py на модельном DOM: вложенные aria-hidden «Ещё N»/«More N»,
+            # английские кнопки Show all/Collapse, дедупликация вложенных
+            # узлов, сохранение содержательного «Ещё 2» и точное
+            # восстановление дерева (включая соседние удалённые узлы).
+            if node:
+                ui_src = (HERE / "ui.py").read_text(encoding="utf-8")
+                m_expr = re.search(
+                    r"eval_expr\s*=\s*\(\s*(.*?)\s*\)\s*\n\s*while True:",
+                    ui_src,
+                    re.S,
+                )
+                ok(m_expr is not None,
+                   "AQ-033: не найден eval_expr в dialog_google_cdp_turn")
+                if m_expr is not None:
+                    expr_code = eval(
+                        "(" + m_expr.group(1) + ")",
+                        {
+                            "json": json,
+                            "DIALOG_GOOGLE_ANSWER_SELECTOR":
+                                ui.DIALOG_GOOGLE_ANSWER_SELECTOR,
+                        },
+                    )
+                    dom_js = (r'''
+function syncSiblings(p){
+  for (let i = 0; i < p.children.length; i++){
+    p.children[i].nextSibling = p.children[i + 1] || null;
+  }
+}
+function mk(tag, attrs, text, children){
+  const n = {
+    tag, attrs: attrs || {}, _text: text || '', children: [],
+    parentNode: null, nextSibling: null,
+    getAttribute(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    contains(other){
+      if (other === this) return true;
+      return this.children.some(c => c.contains(other));
+    },
+    removeChild(child){
+      const i = this.children.indexOf(child);
+      if (i >= 0) { this.children.splice(i, 1); child.parentNode = null; syncSiblings(this); }
+    },
+    insertBefore(child, ref){
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const i = ref ? this.children.indexOf(ref) : -1;
+      this.children.splice(i < 0 ? this.children.length : i, 0, child);
+      child.parentNode = this;
+      syncSiblings(this);
+    },
+    get textContent(){
+      return this._text + this.children.map(c => c.textContent).join('');
+    },
+    get innerText(){
+      if (!this.children.length) return this._text;
+      return this.children.map(c => c.innerText).filter(Boolean).join('\n');
+    },
+    querySelectorAll(sel){
+      const parts = sel.split(',').map(s => s.trim());
+      const out = [];
+      const walk = node => {
+        for (const c of node.children){
+          const hit = parts.some(p => {
+            if (p === '.eFSEae') return (c.attrs.class || '').split(/\s+/).includes('eFSEae');
+            if (p === 'ul.hJYS7c') return c.tag === 'ul' && (c.attrs.class || '').split(/\s+/).includes('hJYS7c');
+            if (p === 'button') return c.tag === 'button';
+            if (p === '[role="button"]') return c.attrs.role === 'button';
+            if (p === '[aria-hidden="true"]') return c.attrs['aria-hidden'] === 'true';
+            return false;
+          });
+          if (hit) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  };
+  for (const c of (children || [])){ n.children.push(c); c.parentNode = n; }
+  syncSiblings(n);
+  return n;
+}
+function snap(n){
+  return {tag: n.tag, attrs: n.attrs, text: n._text,
+          children: n.children.map(snap)};
+}
+const root = mk('div', {class: 'answer'}, '', [
+  mk('p', {}, 'Ещё 2'),
+  mk('p', {}, 'Проверка фильтра AQ-031'),
+  mk('span', {'aria-hidden': 'true'}, '', [
+    mk('span', {}, 'Ещё\u00a04')
+  ]),
+  mk('span', {'aria-hidden': 'true'}, '', [
+    mk('span', {'aria-hidden': 'true'}, 'More 5')
+  ]),
+  mk('button', {}, '', [mk('span', {}, 'Show all')]),
+  mk('div', {role: 'button'}, 'Collapse'),
+  mk('button', {}, 'Показать все'),
+  mk('div', {class: 'eFSEae'}, '', [
+    mk('ul', {class: 'hJYS7c'}, '', [mk('li', {}, 'карточка источника')])
+  ]),
+  mk('p', {}, 'Хвост ответа')
+]);
+const before = JSON.stringify(snap(root));
+const countBefore = root.children.length;
+global.location = {href: 'https://google.com'};
+global.document = {
+  body: {innerText: 'body'},
+  querySelector: sel => sel === '__ANSWER_SELECTOR__' ? root : null
+};
+const res = ''' + expr_code + r''';
+const expected = 'Ещё 2\nПроверка фильтра AQ-031\nХвост ответа';
+if (res.answer !== expected)
+  throw new Error('bad answer: ' + JSON.stringify(res.answer));
+if (root.children.length !== countBefore)
+  throw new Error('DOM nodes not restored: ' + root.children.length + ' vs ' + countBefore);
+if (JSON.stringify(snap(root)) !== before)
+  throw new Error('DOM structure/order changed: ' + JSON.stringify(snap(root)));
+const kids = root.children;
+if (kids.some((c, i) => c.nextSibling !== (kids[i + 1] || null)))
+  throw new Error('nextSibling chain broken');
+console.log('AQ031_DOM_OK');
+''').replace("__ANSWER_SELECTOR__", json.dumps(ui.DIALOG_GOOGLE_ANSWER_SELECTOR)[1:-1])
+                    dom_file = dlg_log_dir / "ui-aq031-dom-harness.js"
+                    dom_file.write_text(dom_js, encoding="utf-8", newline="\n")
+                    r_dom = subprocess.run(
+                        [node, str(dom_file)],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    ok(
+                        r_dom.returncode == 0 and "AQ031_DOM_OK" in r_dom.stdout,
+                        f"AQ-033 ui-aq031-dom-harness.js: rc={r_dom.returncode} "
+                        f"{r_dom.stdout.strip()} {r_dom.stderr[:400]}",
+                    )
             os.environ["FAKE_OPENCODE_MODE"] = ""
         finally:
             cdp_stop.set()
