@@ -106,9 +106,14 @@ OpenCode в режиме только чтения и раскладывает �
   молчаливой перезаписи (одинаковый текст → 200, другой без `overwrite` →
   409 `conflict: true`, файл не изменён, с `overwrite: true` → 200) для
   промта и анализа, `#path-preview`/`normBaseClient`/`suggestNextRound` в
-  Node-харнессе `ui-path-harness.js`. Сценарий 39: свежесть вердикта по
+  Node-харнессе `ui-path-harness.js`; `/api/round/next` — 200 (первичный),
+  200 (тот же текст), 409 `conflict: true` и файл не изменён, 200 с
+  `overwrite: true` и новый текст. Сценарий 39: свежесть вердикта по
   SHA-256 входа (`Вердикт opencode\<N>\<base>.input.sha256`), повтор без
-  перезапуска OpenCode, изменённый вход → перезапуск, `GET /api/health` и
+  перезапуска OpenCode, изменённый вход → перезапуск, ручной
+  `POST /api/round/run` пишет `.input.sha256` и последующий
+  `/api/round/auto` не перезапускает OpenCode (`opencodeStarted: false`),
+  `GET /api/health` и
   `#health-bar` в `HTML_ARCHIVE`, внешний CDP-адрес отклоняется в health до
   сети. Сценарий 40: `save_archive(..., run=True)` запускает только свой
   файл (`-OnlyFile`), соседний `.txt` в `inbox\` не изменяется и не попадает
@@ -118,13 +123,15 @@ OpenCode в режиме только чтения и раскладывает �
   сводка последних двух успешных ходов в `/json/new` и логе `t81`,
   `--- prompt ---` содержит фактически отправленный текст, пометка усечения
   `[усечено до 1000 симв. для URL Google AI Mode]` в error и логе `t82`.
-  Node-харнессы UX-помощников (AQ-024): `ui-draft-harness.js`
-  (`UX_HELPERS_OK` — `draftKey`/`saveDraft`/`restoreDraft`/`clearDraft`),
-  `ui-copy-harness.js` (`COPY_OK` — `attachPreCopyButtons` копирует
+  Node-харнессы UX-помощников (AQ-024, AQ-027): `ui-draft-harness.js`
+  (`UX_HELPERS_OK` — `draftKey`/`saveDraft`/`restoreDraft`/`clearDraft`,
+  `ACTIVE_DRAFT_KEY`/`switchDraftContext`: сохранение прежнего черновика,
+  подстановка черновика нового контекста и очистка `#body` для пустого
+  ключа), `ui-copy-harness.js` (`COPY_OK` — `attachPreCopyButtons` копирует
   `textContent` через `navigator.clipboard.writeText` без двойной обёртки),
   `ui-scroll-harness.js` (`SCROLL_OK` — `dialogRender` прокручивает вниз
   только у нижней границы `<= 32` px и не дёргает при чтении выше).
-  Временный каталог удаляется; всего 480 проверок.
+  Временный каталог удаляется; всего 488 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -171,7 +178,9 @@ OpenCode в режиме только чтения и раскладывает �
   --user-data-dir="%TEMP%\chrome-aimode"`, печатает выбранные переменные и
   запускает `ui.py` (в отличие от `start-ui.cmd`, который только запускает
   интерфейс и не трогает Chrome/CDP). `doctor.cmd` (AQ-020) — чеклист
-  `[OK]/[WARN]/[FAIL]`: `AI_QUEUE_ROOT` и файлы `feed.ps1`,
+  `[OK]/[WARN]/[FAIL]`, выбирает `AI_QUEUE_ROOT` по той же цепочке, что
+  `start.cmd`/`start-ui.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue`, если каталог
+  существует → `%~dp0`, AQ-029): `AI_QUEUE_ROOT` и файлы `feed.ps1`,
   `agent-prompt.txt`, `opencode.jsonc`, `ui.py`, `round.py`; `python`,
   `node`, `opencode` в PATH; профиль Chrome `%TEMP%\chrome-aimode` (WARN,
   если ещё не создан) и доступность `<DIALOG_GOOGLE_CDP_URL>/json/version`
@@ -188,7 +197,10 @@ OpenCode в режиме только чтения и раскладывает �
   активной задаче (`pollTimer !== null`) или активном диалоге
   (`DLG_LAST.running`). Поле `#body` хранит черновик в `localStorage` по
   ключу `ai-queue:draft:<проект>|<раунд>|<base>`
-  (`draftKey`/`saveDraft`/`restoreDraft`/`clearDraft` с try/catch),
+  (`draftKey`/`saveDraft`/`restoreDraft`/`switchDraftContext`/`clearDraft`
+  с try/catch, `ACTIVE_DRAFT_KEY`; AQ-023/AQ-027): при смене `#project`,
+  `#round` или `#base` текст сначала сохраняется под прежним ключом, затем
+  загружается черновик нового контекста или `#body` очищается, если его нет;
   синхронизируется с `clearBody`/`pasteFromClipboard` через `input` и
   очищается после успешных `/api/archive/save`, `/api/save`,
   `/api/round/prompt`, `/api/round/analysis`, `/api/round/next`. Автоскролл
@@ -374,10 +386,15 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   перезаписи — те же 200/409 `conflict: true`/`overwrite: true`.
 - `POST /api/round/run` (`project`, `dateKey?`, `round`, `base?`) — положить
   `Промты гугл\<N>\<base>.txt` в `inbox\` (запись в `queue-map.json`),
-  запустить `feed.ps1 -OnlyFile <файл>` фоново и разложить результат в
-  `Вердикт opencode\<N>\`: `.verdict.txt`, `.log`, `.google.txt`; 202/409.
-- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
-  сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt` (следующий раунд).
+  запомнить SHA-256 входа раунда, запустить `feed.ps1 -OnlyFile <файл>`
+  фоново и разложить результат в `Вердикт opencode\<N>\`: `.verdict.txt`,
+  `.log`, `.google.txt`; после успешного `exit=0` и появления вердикта
+  пишется `Вердикт opencode\<N>\<base>.input.sha256` (AQ-028, чтобы
+  последующий `/api/round/auto` не перезапускал OpenCode); 202/409.
+- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`,
+  `overwrite?`) — сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt`
+  (следующий раунд); правила перезаписи те же, что у `/api/round/prompt`
+  (AQ-026: `overwrite: true` после 409 `conflict: true` перезаписывает файл).
 - `POST /api/round/auto` (`project`, `dateKey?`, `round`, `base?`,
   `maxRounds?` или `rounds?`, 1…20, по умолчанию 1) — фоновая задача
   `mode="auto"` (202/409): автоматически проходит этапы раунда, не требуя
@@ -390,7 +407,8 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   `Вердикт opencode\<N>\<base>.input.sha256` (AQ-013): если вердикт уже есть
   и хеш совпал, OpenCode не перезапускается (в `processed[].opencodeStarted`
   — `false`), а при изменении входа или отсутствии файла хеша — запускается
-  заново и после успешного прогона записывает новый хеш; затем берёт
+  заново и после успешного прогона записывает новый хеш; хеш также пишет
+  ручной `POST /api/round/run` (AQ-028); затем берёт
   `.google.txt` и получает ответ Google AI Mode через CDP
   (`DIALOG_GOOGLE_CDP_URL`, loopback; лог хода — в `DIALOG_LOG_DIR`, вне
   `ROOT`; лимит авто-вопроса 4000 симв. без молчаливой обрезки), сохраняет
@@ -413,7 +431,7 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   `round.py chat --model`). В UI действия — «Авто-раундов» + кнопка
   «Авто: OpenCode → Google → далее» в форме и модалке, и кнопка «Авто» в
   строке таблицы. Для UI-запуска `ui.py` должен получить
-  `DIALOG_GOOGLE_CDP_URL` (например, через `start-dialog.cmd` или переменную
+  `DIALOG_GOOGLE_CDP_URL` (например, через `start.cmd` или переменную
   окружения перед `start-ui.cmd`); без неё задача завершится с понятной
   ошибкой «CDP URL не задан», сохранив вердикт OpenCode.
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,

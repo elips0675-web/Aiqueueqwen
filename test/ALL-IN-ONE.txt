@@ -39,15 +39,21 @@ Node-харнессы; `check.cmd` exit 0; снимок пересобран). �
 исправлены адрес репозитория (`Aiqueue` вместо `Aiqueueqwen`) и дата среза;
 счётчик `открыто / закрыто: 0 / 87`, в `Что сделано.txt` — 92 записи
 (AQ-001–AQ-025, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
-P4.001–P4.036). Затем по разбору `4.txt` в `Что доделать.txt` добавлены
-AQ-026–AQ-032 (7 открытых): overwrite для `/api/round/next`, сохранение
-черновика при смене контекста (`switchDraftContext()`), `.input.sha256` в
-`start_round_run()`, выбор `AI_QUEUE_ROOT` в `doctor.cmd`, `start-dialog.cmd` →
-`start.cmd` в README, живой Chrome CDP и проверка фильтра `Ещё <N>`, тесты и
-документация; текущий счётчик — `7 / 87`. Живой прогон Google CDP после
-доводки фильтра не выполнялся (нужен реальный Chrome), поэтому битый
-`Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` пока не заменён;
-`Анализ ИИ чатов` автоматически не генерируется.
+P4.001–P4.036). Затем по разборам `4.txt` и `5.txt` заведены AQ-026–AQ-032;
+28.12.2026 закрыты AQ-026–AQ-030 и AQ-032: `overwrite` в
+`start_next_round()`/`POST /api/round/next`, `ACTIVE_DRAFT_KEY` и
+`switchDraftContext()` (черновик сохраняется под прежним ключом, новый
+контекст получает свой черновик или пустой `#body`), `.input.sha256` после
+ручного `POST /api/round/run`, выбор `AI_QUEUE_ROOT` в `doctor.cmd` по
+цепочке `start.cmd`, замена `start-dialog.cmd` → `start.cmd` в README,
+`test-ui.py` расширен до 488 проверок (сценарии 38 и 39, Node-харнесс
+`ui-draft-harness.js`), `check.cmd` exit 0, снимок пересобран. Открыт только
+AQ-031 (живой Chrome CDP и проверка фильтра `Ещё <N>`), поэтому счётчик —
+`1 / 93`, в `Что сделано.txt` — 98 записей (AQ-001–AQ-030, AQ-032,
+P1.001–P1.014, P2.001–P2.004, P3.001–P3.013, P4.001–P4.036). Живой прогон
+Google CDP после доводки фильтра не выполнялся (нужен реальный Chrome),
+поэтому битый `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` пока не
+заменён; `Анализ ИИ чатов` автоматически не генерируется.
 
 Обновлено 26.12.2026: к аудиту 25.12.2026 (оценка 8/10, закрыты P3.001–P3.010)
 добавлены AQ-004–AQ-007 и бэклог P4.001–P4.034; 26.12.2026 закрыты P4.023,
@@ -131,9 +137,10 @@ Google AI Mode в отдельном Chrome, без opencode, квоты и tool
 D:\ai-queue на момент среза 25.12.2026 — в эту копию runtime не входит.
 Бэклог закрыт 26.12.2026, добавленные 28.12.2026 AQ-008–AQ-025 закрыты
 28.12.2026: P4.016, P4.017 закрыты живым CDP-прогоном Chrome 159 (коммит
-aa6d056), закрыты P3.001–P3.013, P4.001–P4.036, AQ-001–AQ-025. По разбору
-`4.txt` 28.12.2026 добавлены открытые AQ-026–AQ-032 — всего
-`открыто / закрыто: 7 / 87`.
+aa6d056), закрыты P3.001–P3.013, P4.001–P4.036, AQ-001–AQ-025. По разборам
+`4.txt`/`5.txt` 28.12.2026 заведены AQ-026–AQ-032; закрыты AQ-026–AQ-030 и
+AQ-032, открыт только AQ-031 (живой Chrome CDP) — всего
+`открыто / закрыто: 1 / 93`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -143,8 +150,10 @@ aa6d056), закрыты P3.001–P3.013, P4.001–P4.036, AQ-001–AQ-025. По
 среза 25.12.2026 в `Что доделать.txt` открытых пунктов не было
 (`открыто / закрыто: 0 / 21`), в `Что сделано.txt` — 21 запись; сейчас
 соответственно 0 / 87 и 92 записи (AQ-001–AQ-025, P1.001–P1.014,
-P2.001–P2.004, P3.001–P3.013, P4.001–P4.036); затем добавлены открытые
-AQ-026–AQ-032 из `4.txt` — сейчас `7 / 87` и 92 записи.
+P2.001–P2.004, P3.001–P3.013, P4.001–P4.036); затем по `4.txt`/`5.txt`
+заведены AQ-026–AQ-032 и закрыты AQ-026–AQ-030, AQ-032 — сейчас `1 / 93`
+и 98 записей (AQ-001–AQ-030, AQ-032, P1.001–P1.014, P2.001–P2.004,
+P3.001–P3.013, P4.001–P4.036).
 
 ## 1. Назначение
 
@@ -183,17 +192,17 @@ Russian.` и задаёт режим только чтения, один из т
 |---|---|
 | `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, `[System.IO.File]::Replace` и retry `state.tsv`, `-LogMaxFiles` |
 | `test-feed.ps1` | Автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM), без LLM |
-| `test-ui.py` | HTTP-проверки `ui.py` без LLM (480 проверок): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
+| `test-ui.py` | HTTP-проверки `ui.py` без LLM (488 проверок): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
 | `check.cmd` | Единая команда проверки: `test-feed.ps1` + `py_compile` + `test-ui.py` + снимок `--check` |
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
 | `ui.py` | Локальный веб-интерфейс: архив разборов (`/`), очередь (`/queue`), вложенные раунды, API раундов и карантинного экспорта, кнопки вставки/очистки поля, Python 3, stdlib |
 | `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005); Chrome/CDP не поднимает |
 | `start.cmd` | Единый запуск (AQ-015): задаёт `AI_QUEUE_ROOT` и `DIALOG_GOOGLE_CDP_URL` (по умолчанию `http://127.0.0.1:9222`), проверяет `/json/version`, при недоступности поднимает `chrome.exe --remote-debugging-port=9222 --user-data-dir="%TEMP%\chrome-aimode"`, запускает `ui.py` |
-| `doctor.cmd` | Чеклист окружения (AQ-020): `[OK]/[WARN]/[FAIL]` для `AI_QUEUE_ROOT`/файлов, `python`/`node`/`opencode`, профиля Chrome и `/json/version`; exit 1 при `[FAIL]` |
+| `doctor.cmd` | Чеклист окружения (AQ-020, AQ-029): выбор `AI_QUEUE_ROOT` как в `start.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`), `[OK]/[WARN]/[FAIL]` для файлов, `python`/`node`/`opencode`, профиля Chrome и `/json/version`; exit 1 при `[FAIL]` |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `auto` (авто-этапы OpenCode → Google CDP → следующий раунд), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открыты AQ-026–AQ-032, `7 / 87`; закрытые перенесены в `Что сделано.txt`) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открыт только AQ-031 — живой Chrome CDP, `1 / 93`; закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -438,9 +447,13 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
 - `POST /api/round/run` (`project`, `dateKey?`, `round`, `base?`) — вход
   раунда в `inbox\` с записью в `queue-map.json`, фоновый
   `feed.ps1 -OnlyFile <файл>` и раскладка результата в `Вердикт opencode\<N>\`
-  (`.verdict.txt`, `.log`, `.google.txt`); 202/409/400.
-- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
-  сохранить ответ Google в следующий `Промты гугл\<N+1>\<N+1>.txt`.
+  (`.verdict.txt`, `.log`, `.google.txt`); после успешного `exit=0` и
+  появления вердикта пишется `Вердикт opencode\<N>\<base>.input.sha256`
+  (AQ-028); 202/409/400.
+- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`,
+  `overwrite?`) — сохранить ответ Google в следующий
+  `Промты гугл\<N+1>\<N+1>.txt`; правила 200/409 `conflict: true`/
+  `overwrite: true` как у `/api/round/prompt` (AQ-026).
 - `POST /api/round/auto` (`project`, `dateKey?`, `round`, `base?`,
   `maxRounds?`/`rounds?` 1…20, по умолчанию 1) — фоновая задача
   `mode="auto"` (202/409): для каждого раунда `N` проверяет/запускает
@@ -710,7 +723,7 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   что кнопка «Обновить») и печатает сводку `{synced, root, projects, rows}`
   (P3.012). Своей логики путей и
   раскладки файлов нет; `--root` задаёт `AI_QUEUE_ROOT` до импорта `ui`.
-- UX `HTML_ARCHIVE` (AQ-012, AQ-019–AQ-023): `render()` хранит пары
+- UX `HTML_ARCHIVE` (AQ-012, AQ-019–AQ-023, AQ-027): `render()` хранит пары
   `{r, idx}` вместо `DATA.indexOf(r)` при фильтрации; `beforeunload`
   предупреждает при несохранённом `#body`, активной задаче
   (`pollTimer !== null`) или активном диалоге (`DLG_LAST.running`); форма
@@ -723,8 +736,11 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   если `scrollHeight - scrollTop - clientHeight <= 32`; черновик `#body`
   хранится в `localStorage` по ключу
   `ai-queue:draft:<проект>|<раунд>|<base>` (`draftKey`/`saveDraft`/
-  `restoreDraft`/`clearDraft` с try/catch), синхронизируется с `clearBody`/
-  `pasteFromClipboard` через `input` и очищается после успешных
+  `restoreDraft`/`switchDraftContext`/`clearDraft` с try/catch,
+  `ACTIVE_DRAFT_KEY`): при смене `#project`, `#round` или `#base` текст
+  сохраняется под прежним ключом, затем подставляется черновик нового
+  контекста или `#body` очищается, если его нет; синхронизируется с
+  `clearBody`/`pasteFromClipboard` через `input` и очищается после успешных
   `/api/archive/save`, `/api/save`, `/api/round/prompt|analysis|next`.
 - Запуск `start-ui.cmd`: `@echo off`, `setlocal`, `cd /d "%~dp0"`; корень
   очереди — уже заданная `AI_QUEUE_ROOT`, иначе `D:\ai-queue` (если есть),
@@ -735,10 +751,12 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   `http://127.0.0.1:9222`; `curl -fsS --max-time 2 <url>/json/version`, при
   ошибке `start "" chrome.exe --remote-debugging-port=9222 --user-data-dir=
   "%TEMP%\chrome-aimode"`, печать переменных и `python "%~dp0ui.py"`.
-- `doctor.cmd` (AQ-020): `FAILS`, проверки `feed.ps1`, `agent-prompt.txt`,
-  `opencode.jsonc`, `ui.py`, `round.py` в `AI_QUEUE_ROOT`; `python`, `node`,
-  `opencode` через `where`; `[OK]/[WARN]` для профиля Chrome и CDP
-  `/json/version`; exit 1 при `[FAIL]`.
+- `doctor.cmd` (AQ-020, AQ-029): `FAILS`, выбор `AI_QUEUE_ROOT` по цепочке
+  `AI_QUEUE_ROOT` → `D:\ai-queue` (если существует) → `%~dp0`, как в
+  `start.cmd`; проверки `feed.ps1`, `agent-prompt.txt`, `opencode.jsonc`,
+  `ui.py`, `round.py` в `AI_QUEUE_ROOT`; `python`, `node`, `opencode` через
+  `where`; `[OK]/[WARN]` для профиля Chrome и CDP `/json/version`; exit 1
+  при `[FAIL]`.
 
 ## 6. `opencode.jsonc`
 
@@ -1116,16 +1134,19 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), и P4.016/P4.017
 закрыты (коммит aa6d056, счётчик `0 / 70`).
 
-Проверено 28.12.2026 (AQ-008–AQ-025): `py_compile ui.py round.py test-ui.py`
+Проверено 28.12.2026 (AQ-008–AQ-032): `py_compile ui.py round.py test-ui.py`
 — exit 0; `python -B tools\build-test-snapshot.py` — снимок пересобран;
 `check.cmd` — exit 0 (`test-feed.ps1` exit 0, `test-ui.py` — «OK: test-ui.py
-прошёл все проверки (480)», снимок актуален). В сценариях 38–40б
+прошёл все проверки (488)», снимок актуален). В сценариях 38–40б
 проверены: `sanitize_base("note.txt") == "note"`, 200/409 `conflict: true`/
-`overwrite: true` для `/api/round/prompt` и `/api/round/analysis`, Node-
-харнесс `ui-path-harness.js` (`#path-preview`, `normBaseClient`,
-`suggestNextRound`); SHA-256-свежесть вердикта (первый запуск OpenCode,
-повтор без OpenCode, изменённый вход → перезапуск, `.input.sha256`
-обновляется), `GET /api/health` с mock CDP (`/json/version`) и отклонение
+`overwrite: true` для `/api/round/prompt`, `/api/round/analysis` и
+`/api/round/next` (первичный 200, тот же текст 200, 409 без изменения
+файла, `overwrite: true` → 200), Node-харнесс `ui-path-harness.js`
+(`#path-preview`, `normBaseClient`, `suggestNextRound`); SHA-256-свежесть
+вердикта (первый запуск OpenCode, повтор без OpenCode, изменённый вход →
+перезапуск, `.input.sha256` обновляется; ручной `POST /api/round/run`
+пишет `.input.sha256` и последующий `/api/round/auto` с
+`opencodeStarted: false`), `GET /api/health` с mock CDP (`/json/version`) и отклонение
 внешнего `DIALOG_GOOGLE_CDP_URL`; `save_archive(run=true)` через `-OnlyFile`
 (соседний `.txt` в `inbox\` не изменён, не попал в `done\`/`state.tsv`);
 mock CDP «эхо-шапка → реальный ответ» (очистка `[Начало выделения]`/
@@ -1134,7 +1155,9 @@ mock CDP «эхо-шапка → реальный ответ» (очистка `
 `/json/new` и логе `t81`, фактический `--- prompt ---` без шаблона
 `dialog_prompt()`, пометка `[усечено до 1000 симв. для URL Google AI Mode]`
 в error и логе `t82` и 1000 символов в URL. Node-харнессы сценария 34:
-`ui-draft-harness.js` (`UX_HELPERS_OK`), `ui-copy-harness.js` (`COPY_OK`),
+`ui-draft-harness.js` (`UX_HELPERS_OK`, включая `switchDraftContext()`:
+`P|1|1` → `Other|2|2` сохраняет прежний ключ, подставляет черновик нового
+и очищает `#body` для пустого `Other|3|3`), `ui-copy-harness.js` (`COPY_OK`),
 `ui-scroll-harness.js` (`SCROLL_OK`). Не выполнялось: живой Chrome CDP-прогон
 после доводки фильтра AQ-011 и замена битого
 `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` (нужен реальный Chrome),
@@ -1259,7 +1282,8 @@ mock CDP «эхо-шапка → реальный ответ» (очистка `
    `[Начало выделения]`/`[Конец выделения]`, `Ещё N`, хвост
    `Источники`/`Sources`), но живой прогон после этой доводки и замена
    битого `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` не
-   выполнялись — нужен реальный Chrome CDP.
+   выполнялись — нужен реальный Chrome CDP (AQ-031: заодно проверить, что
+   фильтр `^\s*Ещё\s+\d+\s*$` не удаляет содержательную строку вида «Ещё 2»).
 
 ==============================================================================
 02-structure.txt
@@ -1274,20 +1298,20 @@ mock CDP «эхо-шапка → реальный ответ» (очистка `
 | Файл | Байт | Строк | BOM | SHA-256 |
 |---|---:|---:|---|---|
 | `.gitignore` | 226 | 14 | нет | `5f857d1a8377a3dbf7377c88c735459d7ce89ecee5a51ac1c1e785f57250e289` |
-| `README.md` | 70985 | 732 | нет | `f5a298e3c619c1743a2eeea17e32212472bbf020663e04b6ec4337b23f584a92` |
+| `README.md` | 72714 | 750 | нет | `7ebad81ee2da6d16076f08ede4fe0db00160333252b8929ab7eb6f662b8151ec` |
 | `agent-prompt.txt` | 2478 | 32 | нет | `3020052b8e805b9c5326490feb1bec5ddb6c7110261789f955cd7a9338c0260f` |
 | `feed.ps1` | 26545 | 618 | да | `d47655cf325721c57df2ca9deeec11bcd7f94926b13f1f40ac8f624009214bc3` |
 | `test-feed.ps1` | 40425 | 562 | да | `241ed5bff43dfcfe32b69c397cae0eeee753792597f959d17603e93f8c3620bf` |
-| `test-ui.py` | 164839 | 2633 | нет | `0002986ea923384059a1ec734edae5c381e35bba367e625144885961d3113dba` |
+| `test-ui.py` | 169304 | 2711 | нет | `1dd05b7fb3243d32acc72fe1082cc064492fff80cf1cdc75de427b1412b0cd32` |
 | `opencode.jsonc` | 4702 | 64 | нет | `597589855c0e9b2e216825a794bf7e8d41b6d2768120b434f38798f7ac7678b0` |
 | `start-ui.cmd` | 917 | 21 | нет | `fbbdc2846f903033a915e4ad9877895d756989c95388b836bf26c73080cb3141` |
 | `start.cmd` | 616 | 23 | нет | `e2f518e2a4bcde7ba1608330f12a71c115817db079cc54b4956e525968ffaf3d` |
-| `doctor.cmd` | 1090 | 37 | нет | `f0eb8ad661df1e0c8cf50bf4b0eefda4326d5a7b55dcdcf48423b836cf193122` |
+| `doctor.cmd` | 1196 | 43 | нет | `4a3ee6be163049787f460c9a99b76bb9c6641884c1bfe692d1ab5e8e3a5c05c5` |
 | `check.cmd` | 462 | 14 | нет | `dfd903686a4ef898bbabbb37c416fa25dfa47be13421c3d2eaa84e2f1914e094` |
-| `ui.py` | 181652 | 4155 | нет | `3ce4c9cfbb0c53231ff1f22423fb5d9f5fdbdcb23cf5570cd1ecc419421f89ca` |
+| `ui.py` | 182847 | 4188 | нет | `c658e4676b1ab778c7a92f18caeda47ecb41d8a9952e4884c3e396b82c69e12c` |
 | `round.py` | 19194 | 457 | нет | `d48f2f72384c8af828ed871c80a9519135f4fe591c629b84088112f778e77731` |
-| `Что доделать.txt` | 5425 | 15 | нет | `03c053f727ec7a9b0f02f659c87cc35231c3dcd93daba619ab7e08aa9cc2d9f2` |
-| `Что сделано.txt` | 96503 | 118 | нет | `e48423101972e8e851b4f546df062221d82b4cbe32b3c99a46e81dd1a875bb51` |
+| `Что доделать.txt` | 1286 | 8 | нет | `e7109517172dd96ba9085a25aa3a316e8460a0136fc78539e4f15c63a9178844` |
+| `Что сделано.txt` | 99941 | 130 | нет | `dbea09740f36baeafa8adf4ce6f41dc497bb322385a348e1e2716c646b71da38` |
 
 ## Служебные файлы
 
@@ -2967,6 +2991,7 @@ let PROJECTS = [];
 let DATES = [];
 let pollTimer = null;
 let ROUND_TOUCHED = false;
+let ACTIVE_DRAFT_KEY = '';
 // Полные тексты строк подгружаются по требованию (/api/archive/detail):
 // таблица рисуется из облегчённого /api/archive?light=1.
 let DETAIL_CACHE = {};
@@ -3486,7 +3511,8 @@ function suggestNextRound(){
     if (roundEl) roundEl.value = String(maxR + 1);
   }
   updatePathPreview();
-  if (typeof restoreDraft === 'function') restoreDraft();
+  if (typeof switchDraftContext === 'function') switchDraftContext();
+  else if (typeof restoreDraft === 'function') restoreDraft();
 }
 function updatePathPreview(){
   const el = document.getElementById('path-preview');
@@ -3513,20 +3539,39 @@ function draftKey(){
   const b = normBaseClient(bEl && bEl.value, r);
   return 'ai-queue:draft:' + p + '|' + r + '|' + b;
 }
-function saveDraft(){
+function saveDraft(keyOverride){
   try {
     const el = document.getElementById('body');
     if (!el) return;
-    if (el.value) localStorage.setItem(draftKey(), el.value);
-    else localStorage.removeItem(draftKey());
+    const key = keyOverride || draftKey();
+    ACTIVE_DRAFT_KEY = key;
+    if (el.value) localStorage.setItem(key, el.value);
+    else localStorage.removeItem(key);
   } catch (e) {}
 }
-function restoreDraft(){
+function restoreDraft(keyOverride){
   try {
     const el = document.getElementById('body');
-    if (!el || el.value) return;
-    const saved = localStorage.getItem(draftKey());
+    if (!el) return;
+    const key = keyOverride || draftKey();
+    ACTIVE_DRAFT_KEY = key;
+    if (el.value) return;
+    const saved = localStorage.getItem(key);
     if (saved) el.value = saved;
+  } catch (e) {}
+}
+function switchDraftContext(){
+  try {
+    const el = document.getElementById('body');
+    const prevKey = ACTIVE_DRAFT_KEY;
+    const nextKey = draftKey();
+    if (prevKey && prevKey !== nextKey) saveDraft(prevKey);
+    ACTIVE_DRAFT_KEY = nextKey;
+    if (el && prevKey && prevKey !== nextKey) {
+      el.value = localStorage.getItem(nextKey) || '';
+    } else {
+      restoreDraft(nextKey);
+    }
   } catch (e) {}
 }
 function clearDraft(){
@@ -3592,27 +3637,21 @@ async function copyPrompt(i){
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
 (function bindArchiveForm(){
-  const proj = document.getElementById('project');
-  if (proj) {
-    const onProj = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
-    proj.addEventListener('input', onProj);
-    proj.addEventListener('change', onProj);
-  }
   const rnd = document.getElementById('round');
   if (rnd) {
-    const onRound = () => { ROUND_TOUCHED = true; updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    const onRound = () => { ROUND_TOUCHED = true; updatePathPreview(); switchDraftContext(); };
     rnd.addEventListener('input', onRound);
     rnd.addEventListener('change', onRound);
   }
-  ['base', 'model'].forEach(id => {
+  ['project', 'base', 'model'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
-    const onField = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    const onField = () => { updatePathPreview(); switchDraftContext(); };
     el.addEventListener('input', onField);
     el.addEventListener('change', onField);
   });
   const bodyEl = document.getElementById('body');
-  if (bodyEl) bodyEl.addEventListener('input', saveDraft);
+  if (bodyEl) bodyEl.addEventListener('input', () => saveDraft());
 })();
 window.addEventListener('beforeunload', e => {
   const body = document.getElementById('body');
@@ -4070,10 +4109,23 @@ def _run_job(entry):
     result = prefix.strip()
     round_res = None
     try:
-        result = (prefix + run_feed(sync_only=sync_only, only_file=only_file)).strip()
+        feed_out = run_feed(sync_only=sync_only, only_file=only_file)
+        result = (prefix + feed_out).strip()
         if not sync_only:
             sync_archive_from_queue()
             round_res = round_snapshot()
+            if (meta.get("round") is not None and meta.get("input_sha256")
+                    and _feed_output_ok(feed_out)
+                    and round_res and round_res.get("verdict")):
+                proj_dir = resolve_project_dir(
+                    str(meta.get("project") or ""), meta.get("dateKey")
+                )
+                sha_file = _round_sha_path(
+                    proj_dir, int(meta["round"]), str(meta.get("base") or "")
+                )
+                with SAVE_LOCK:
+                    sha_file.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_write(sha_file, str(meta["input_sha256"]) + "\n")
     except Exception as exc:  # noqa: BLE001 - задача не должна оставлять running=True
         result = (result + f"\nОшибка: {exc}").strip()
         round_res = round_snapshot()
@@ -4273,9 +4325,11 @@ def start_round_run(project, date_key, round_no, base):
     dk = project_date_key(proj_dir)
     content = _round_prompt_content(proj_dir, n, b)
     prompt_path = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
+    input_sha = _round_input_sha256(proj_dir, n, b)
     fname = _round_inbox_add(proj_dir, dk, n, b, content)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
-    meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b}
+    meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b,
+            "input_sha256": input_sha}
     job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
@@ -4547,7 +4601,7 @@ def _run_auto_job(entry):
     return "\n".join(lines).strip(), result
 
 
-def start_next_round(project, date_key, from_round, text, run=False):
+def start_next_round(project, date_key, from_round, text, run=False, overwrite=False):
     proj_dir = resolve_project_dir(project, date_key)
     dk = project_date_key(proj_dir)
     if str(from_round or "").strip():
@@ -4561,7 +4615,9 @@ def start_next_round(project, date_key, from_round, text, run=False):
                     if child.is_dir() and child.name.isdigit():
                         rounds.add(int(child.name))
         next_n = max(rounds, default=0) + 1
-    return save_round_prompt(proj_dir.name, dk, next_n, str(next_n), text, run)
+    return save_round_prompt(
+        proj_dir.name, dk, next_n, str(next_n), text, run, overwrite=overwrite
+    )
 
 
 # --- Диалог «Режим ИИ Google <-> deepseek <-> mimo» без txt-файлов ---
@@ -6642,6 +6698,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("fromRound"),
                     text,
                     bool(payload.get("run")),
+                    bool(payload.get("overwrite")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})
@@ -6768,7 +6825,13 @@ endlocal
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
 set "FAILS=0"
-if not defined AI_QUEUE_ROOT set "AI_QUEUE_ROOT=%~dp0"
+if not defined AI_QUEUE_ROOT (
+    if exist "D:\ai-queue" (
+        set "AI_QUEUE_ROOT=D:\ai-queue"
+    ) else (
+        set "AI_QUEUE_ROOT=%~dp0"
+    )
+)
 if not defined DIALOG_GOOGLE_CDP_URL set "DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222"
 
 for %%F in (feed.ps1 agent-prompt.txt opencode.jsonc ui.py round.py) do (
@@ -8795,6 +8858,7 @@ global.localStorage = {
 const MODELS = [{key: 'qwen', folder: 'Анализ qwen'}];
 let DATA = [{project: 'P', round: 3}, {project: 'P', round: 5}, {project: 'Other', round: 9}];
 let ROUND_TOUCHED = false;
+let ACTIVE_DRAFT_KEY = '';
 ''' + part_draft + r'''
 if (draftKey() !== 'ai-queue:draft:P|1|note') throw new Error('draftKey: ' + draftKey());
 els.body.value = 'Черновик ответа';
@@ -8821,6 +8885,27 @@ ROUND_TOUCHED = true;
 els.round.value = '7';
 suggestNextRound();
 if (els.round.value !== '7') throw new Error('ROUND_TOUCHED ignored');
+els.project.value = 'P';
+els.round.value = '1';
+els.base.value = '1';
+ACTIVE_DRAFT_KEY = draftKey();
+els.body.value = 'Черновик P раунд 1';
+store['ai-queue:draft:Other|2|2'] = 'Черновик Other раунд 2';
+els.project.value = 'Other';
+els.round.value = '2';
+els.base.value = '2';
+switchDraftContext();
+if (store['ai-queue:draft:P|1|1'] !== 'Черновик P раунд 1')
+  throw new Error('switchDraftContext did not save previous key');
+if (els.body.value !== 'Черновик Other раунд 2')
+  throw new Error('switchDraftContext did not restore next key: ' + els.body.value);
+els.round.value = '3';
+els.base.value = '3';
+switchDraftContext();
+if (store['ai-queue:draft:Other|2|2'] !== 'Черновик Other раунд 2')
+  throw new Error('switchDraftContext overwrote Other|2|2');
+if (els.body.value !== '')
+  throw new Error('switchDraftContext did not clear body for empty key: ' + els.body.value);
 console.log('UX_HELPERS_OK');
 '''
             copy_js = r'''
@@ -9025,6 +9110,32 @@ console.log('SCROLL_OK');
         })
         ok(st_ow == 200 and a38.read_text(encoding="utf-8").strip() == "Другой анализ",
            f"AQ-010 analysis overwrite: {st_ow}")
+
+        # AQ-026: /api/round/next — overwrite после 409 conflict не зацикливает
+        n38 = tmp / "Анализ" / today / "Проекты" / "Round38" / "Промты гугл" / "2" / "2.txt"
+        st_n1, dn1 = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 1",
+        })
+        ok(st_n1 == 200 and n38.is_file()
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 1",
+           f"round/next первичный: {st_n1} {dn1}")
+        st_n_same, _ = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 1",
+        })
+        ok(st_n_same == 200, f"round/next идемпотентность: {st_n_same}")
+        st_n_conf, dn_conf = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 2",
+        })
+        ok(st_n_conf == 409 and dn_conf.get("conflict") is True
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 1",
+           f"round/next conflict: {st_n_conf} {dn_conf}")
+        st_n_ow, dn_ow = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1,
+            "text": "Следующий раунд версия 2", "overwrite": True,
+        })
+        ok(st_n_ow == 200
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 2",
+           f"round/next overwrite: {st_n_ow} {dn_ow}")
 
         node = shutil.which("node")
         if node:
@@ -9703,6 +9814,36 @@ console.log('PATH_OK');
             ok(sha_file.read_text(encoding="utf-8").strip() == second_sha,
                "39: SHA-256 не обновлён после перезапуска")
 
+            # AQ-028: ручной POST /api/round/run записывает .input.sha256, и
+            # последующий /api/round/auto не перезапускает OpenCode.
+            st, data = req("POST", "/api/round/prompt", {
+                "project": "ShaManual", "round": 1, "base": 1,
+                "text": "Вход ручного запуска",
+            })
+            ok(st == 200, f"AQ-028: подготовка ShaManual: {st} {data}")
+            st, data = req("POST", "/api/round/run", {
+                "project": "ShaManual", "round": 1, "base": 1,
+            })
+            ok(st == 202 and data.get("job_id"), f"AQ-028: ручной round/run: {st} {data}")
+            wait_job(120)
+            man_root = tmp / "Анализ" / today / "Проекты" / "ShaManual"
+            man_sha = hashlib.sha256(
+                (man_root / "Промты гугл" / "1" / "1.txt").read_bytes()
+            ).hexdigest()
+            man_sha_file = man_root / "Вердикт opencode" / "1" / "1.input.sha256"
+            ok(man_sha_file.is_file()
+               and man_sha_file.read_text(encoding="utf-8").strip() == man_sha,
+               "AQ-028: ручной round/run не записал .input.sha256")
+            st, data = req("POST", "/api/round/auto", {
+                "project": "ShaManual", "round": 1, "base": 1, "maxRounds": 1,
+            })
+            job = wait_job(120) if st == 202 else {}
+            auto_man = (job.get("result") or {}).get("auto") or {}
+            ok(st == 202 and auto_man.get("ok") is True
+               and len(auto_man.get("processed") or []) == 1
+               and auto_man["processed"][0]["opencodeStarted"] is False,
+               f"AQ-028: round/auto перезапустил OpenCode после ручного запуска: {st} {auto_man}")
+
             st, health = req("GET", "/api/health")
             ok(st == 200 and isinstance(health, dict)
                and all(k in health for k in (
@@ -10157,9 +10298,14 @@ OpenCode в режиме только чтения и раскладывает �
   молчаливой перезаписи (одинаковый текст → 200, другой без `overwrite` →
   409 `conflict: true`, файл не изменён, с `overwrite: true` → 200) для
   промта и анализа, `#path-preview`/`normBaseClient`/`suggestNextRound` в
-  Node-харнессе `ui-path-harness.js`. Сценарий 39: свежесть вердикта по
+  Node-харнессе `ui-path-harness.js`; `/api/round/next` — 200 (первичный),
+  200 (тот же текст), 409 `conflict: true` и файл не изменён, 200 с
+  `overwrite: true` и новый текст. Сценарий 39: свежесть вердикта по
   SHA-256 входа (`Вердикт opencode\<N>\<base>.input.sha256`), повтор без
-  перезапуска OpenCode, изменённый вход → перезапуск, `GET /api/health` и
+  перезапуска OpenCode, изменённый вход → перезапуск, ручной
+  `POST /api/round/run` пишет `.input.sha256` и последующий
+  `/api/round/auto` не перезапускает OpenCode (`opencodeStarted: false`),
+  `GET /api/health` и
   `#health-bar` в `HTML_ARCHIVE`, внешний CDP-адрес отклоняется в health до
   сети. Сценарий 40: `save_archive(..., run=True)` запускает только свой
   файл (`-OnlyFile`), соседний `.txt` в `inbox\` не изменяется и не попадает
@@ -10169,13 +10315,15 @@ OpenCode в режиме только чтения и раскладывает �
   сводка последних двух успешных ходов в `/json/new` и логе `t81`,
   `--- prompt ---` содержит фактически отправленный текст, пометка усечения
   `[усечено до 1000 симв. для URL Google AI Mode]` в error и логе `t82`.
-  Node-харнессы UX-помощников (AQ-024): `ui-draft-harness.js`
-  (`UX_HELPERS_OK` — `draftKey`/`saveDraft`/`restoreDraft`/`clearDraft`),
-  `ui-copy-harness.js` (`COPY_OK` — `attachPreCopyButtons` копирует
+  Node-харнессы UX-помощников (AQ-024, AQ-027): `ui-draft-harness.js`
+  (`UX_HELPERS_OK` — `draftKey`/`saveDraft`/`restoreDraft`/`clearDraft`,
+  `ACTIVE_DRAFT_KEY`/`switchDraftContext`: сохранение прежнего черновика,
+  подстановка черновика нового контекста и очистка `#body` для пустого
+  ключа), `ui-copy-harness.js` (`COPY_OK` — `attachPreCopyButtons` копирует
   `textContent` через `navigator.clipboard.writeText` без двойной обёртки),
   `ui-scroll-harness.js` (`SCROLL_OK` — `dialogRender` прокручивает вниз
   только у нижней границы `<= 32` px и не дёргает при чтении выше).
-  Временный каталог удаляется; всего 480 проверок.
+  Временный каталог удаляется; всего 488 проверок.
 - `check.cmd` — единая команда проверки: `test-feed.ps1`, `py_compile`
   (`ui.py`, `round.py`, `test-ui.py`), `test-ui.py`, снимок `--check`.
 - `opencode.jsonc` — проектный конфиг OpenCode: read-only MCP-сервер базы
@@ -10222,7 +10370,9 @@ OpenCode в режиме только чтения и раскладывает �
   --user-data-dir="%TEMP%\chrome-aimode"`, печатает выбранные переменные и
   запускает `ui.py` (в отличие от `start-ui.cmd`, который только запускает
   интерфейс и не трогает Chrome/CDP). `doctor.cmd` (AQ-020) — чеклист
-  `[OK]/[WARN]/[FAIL]`: `AI_QUEUE_ROOT` и файлы `feed.ps1`,
+  `[OK]/[WARN]/[FAIL]`, выбирает `AI_QUEUE_ROOT` по той же цепочке, что
+  `start.cmd`/`start-ui.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue`, если каталог
+  существует → `%~dp0`, AQ-029): `AI_QUEUE_ROOT` и файлы `feed.ps1`,
   `agent-prompt.txt`, `opencode.jsonc`, `ui.py`, `round.py`; `python`,
   `node`, `opencode` в PATH; профиль Chrome `%TEMP%\chrome-aimode` (WARN,
   если ещё не создан) и доступность `<DIALOG_GOOGLE_CDP_URL>/json/version`
@@ -10239,7 +10389,10 @@ OpenCode в режиме только чтения и раскладывает �
   активной задаче (`pollTimer !== null`) или активном диалоге
   (`DLG_LAST.running`). Поле `#body` хранит черновик в `localStorage` по
   ключу `ai-queue:draft:<проект>|<раунд>|<base>`
-  (`draftKey`/`saveDraft`/`restoreDraft`/`clearDraft` с try/catch),
+  (`draftKey`/`saveDraft`/`restoreDraft`/`switchDraftContext`/`clearDraft`
+  с try/catch, `ACTIVE_DRAFT_KEY`; AQ-023/AQ-027): при смене `#project`,
+  `#round` или `#base` текст сначала сохраняется под прежним ключом, затем
+  загружается черновик нового контекста или `#body` очищается, если его нет;
   синхронизируется с `clearBody`/`pasteFromClipboard` через `input` и
   очищается после успешных `/api/archive/save`, `/api/save`,
   `/api/round/prompt`, `/api/round/analysis`, `/api/round/next`. Автоскролл
@@ -10425,10 +10578,15 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   перезаписи — те же 200/409 `conflict: true`/`overwrite: true`.
 - `POST /api/round/run` (`project`, `dateKey?`, `round`, `base?`) — положить
   `Промты гугл\<N>\<base>.txt` в `inbox\` (запись в `queue-map.json`),
-  запустить `feed.ps1 -OnlyFile <файл>` фоново и разложить результат в
-  `Вердикт opencode\<N>\`: `.verdict.txt`, `.log`, `.google.txt`; 202/409.
-- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
-  сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt` (следующий раунд).
+  запомнить SHA-256 входа раунда, запустить `feed.ps1 -OnlyFile <файл>`
+  фоново и разложить результат в `Вердикт opencode\<N>\`: `.verdict.txt`,
+  `.log`, `.google.txt`; после успешного `exit=0` и появления вердикта
+  пишется `Вердикт opencode\<N>\<base>.input.sha256` (AQ-028, чтобы
+  последующий `/api/round/auto` не перезапускал OpenCode); 202/409.
+- `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`,
+  `overwrite?`) — сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt`
+  (следующий раунд); правила перезаписи те же, что у `/api/round/prompt`
+  (AQ-026: `overwrite: true` после 409 `conflict: true` перезаписывает файл).
 - `POST /api/round/auto` (`project`, `dateKey?`, `round`, `base?`,
   `maxRounds?` или `rounds?`, 1…20, по умолчанию 1) — фоновая задача
   `mode="auto"` (202/409): автоматически проходит этапы раунда, не требуя
@@ -10441,7 +10599,8 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   `Вердикт opencode\<N>\<base>.input.sha256` (AQ-013): если вердикт уже есть
   и хеш совпал, OpenCode не перезапускается (в `processed[].opencodeStarted`
   — `false`), а при изменении входа или отсутствии файла хеша — запускается
-  заново и после успешного прогона записывает новый хеш; затем берёт
+  заново и после успешного прогона записывает новый хеш; хеш также пишет
+  ручной `POST /api/round/run` (AQ-028); затем берёт
   `.google.txt` и получает ответ Google AI Mode через CDP
   (`DIALOG_GOOGLE_CDP_URL`, loopback; лог хода — в `DIALOG_LOG_DIR`, вне
   `ROOT`; лимит авто-вопроса 4000 симв. без молчаливой обрезки), сохраняет
@@ -10464,7 +10623,7 @@ CDP-адрес (пустой, если не настроен/не loopback), `cd
   `round.py chat --model`). В UI действия — «Авто-раундов» + кнопка
   «Авто: OpenCode → Google → далее» в форме и модалке, и кнопка «Авто» в
   строке таблицы. Для UI-запуска `ui.py` должен получить
-  `DIALOG_GOOGLE_CDP_URL` (например, через `start-dialog.cmd` или переменную
+  `DIALOG_GOOGLE_CDP_URL` (например, через `start.cmd` или переменную
   окружения перед `start-ui.cmd`); без неё задача завершится с понятной
   ошибкой «CDP URL не задан», сохранив вердикт OpenCode.
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
@@ -10788,18 +10947,11 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 # Что доделать — очередь D:\ai-queue
 
 Срез: 28.12.2026.
-Открыто / закрыто: 7 / 87. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
+Открыто / закрыто: 1 / 93. Закрытые пункты здесь не копятся — они перенесены в `Что сделано.txt`.
 
-Источник: `E:\Анализ Aiqueue\281226\Промты гугл ИИ\4.txt` (разбор среза AQ-009–AQ-025 от 28.12.2026).
-Патчи из `4.txt` — ориентир по текущему коду, не применять вслепую: вносить точечно и прогонять `check.cmd` после каждого пункта/группы; закрытые пункты переносить в `Что сделано.txt` отдельными записями.
+Источники: `E:\Анализ Aiqueue\281226\Промты гугл ИИ\4.txt` и `5.txt` (разбор среза AQ-009–AQ-025 от 28.12.2026). AQ-026–AQ-030 и AQ-032 закрыты 28.12.2026 и перенесены в `Что сделано.txt`.
 
-- [ ] AQ-026 — `ui.py`: пробросить `overwrite` в `start_next_round()` и обработчик `/api/round/next` до `save_round_prompt()`, чтобы при 409 `conflict: true` повтор из `postJson()` с `overwrite: true` после `confirm()` перезаписывал `Промты гугл\<N+1>\<N+1>.txt`, а не зацикливал 409; дополнить README параметром `overwrite?` у `/api/round/next` | доказательство: регрессия в сценарии 38 `test-ui.py` (первичный 200, одинаковый текст 200, другой без overwrite → 409 и файл не изменён, с `overwrite: true` → 200 и новый текст)
-- [ ] AQ-027 — `ui.py` `HTML_ARCHIVE`: при смене `#project`, `#round` или `#base` не сохранять текущий текст под новым ключом и не блокировать восстановление из-за непустого `#body`; ввести `ACTIVE_DRAFT_KEY` и `switchDraftContext()`: перед сменой ключа сохранить текст под прежним ключом, затем подставить черновик нового контекста или очистить `#body`, если его нет; `saveDraft()`/`restoreDraft()`/`draftKey()`/`clearDraft()` сохраняют совместимость | доказательство: Node-харнесс `ui-draft-harness.js` (сценарий 34 `test-ui.py`): переключение `P|1|1` → `Other|2|2` сохраняет старый черновик, подставляет черновик `Other|2|2`, а для пустого `Other|3|3` очищает `#body` и не перезаписывает `Other|2|2`
-- [ ] AQ-028 — `ui.py`: ручной `start_round_run()` (`/api/round/run`, кнопка «Запустить Opencode») тоже должен фиксировать `Вердикт opencode\<N>\<base>.input.sha256` после успешного прогона (или учитываться в `_run_auto_job()`), чтобы последовательность «Запустить Opencode» → «Авто» не вызывала OpenCode повторно из-за пустого `saved_sha` | доказательство: тест в `test-ui.py` (ручной `/api/round/run` → авто → `opencodeStarted: false`, без повторного вызова OpenCode; изменение входа → перезапуск)
-- [ ] AQ-029 — `doctor.cmd`: выравнять выбор `AI_QUEUE_ROOT` с `start.cmd`/`start-ui.cmd` — `AI_QUEUE_ROOT` → `D:\ai-queue` (если существует) → `%~dp0`, чтобы `doctor.cmd` проверял тот же корень, который реально запустит `start.cmd` | доказательство: `doctor.cmd`, README и снимок; проверка веток выбора корня
-- [ ] AQ-030 — `README.md`: исправить упоминание несуществующего `start-dialog.cmd` в описании `DIALOG_GOOGLE_CDP_URL`/`POST /api/round/auto` на фактический `start.cmd` (AQ-015) | доказательство: поиск по README без `start-dialog.cmd`, снимок актуален
-- [ ] AQ-031 — живой Chrome CDP после доводки AQ-011: проверить, что фильтр `dialog_clean_text("google", ...)` (`^\s*Ещё\s+\d+\s*$`) не удаляет содержательную строку ответа вида «Ещё 2», и при необходимости ограничить отсечку только элементом интерфейса; выполнить живой прогон и заменить битый `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` очищенным ответом (не выдумывать) | доказательство: живой прогон Chrome CDP, лог хода и обновлённый файл `2.txt`
-- [ ] AQ-032 — тесты и документация под AQ-026–AQ-031: регрессии в `test-ui.py` (обновить итоговый счётчик проверок, ориентир 480 → 484), обновить `README.md`, `test/01-context.txt` (счётчики открытых/закрытых и число проверок), пересобрать снимок `test/`, `check.cmd` exit 0, перенести факты в `Что сделано.txt` и пересчитать счётчик | доказательство: `python -B test-ui.py` и `check.cmd` exit 0, `python -B tools\build-test-snapshot.py --check`
+- [ ] AQ-031 — живой Chrome CDP после доводки AQ-011: проверить, что фильтр `dialog_clean_text("google", ...)` (`^\s*Ещё\s+\d+\s*$`) не удаляет содержательную строку ответа вида «Ещё 2», и при необходимости ограничить отсечку только элементом интерфейса; выполнить живой прогон и заменить битый `Анализ\261226\Проекты\Ai queue\Промты гугл\2\2.txt` очищенным ответом (не выдумывать) | доказательство: живой прогон Chrome CDP, лог хода `chrome-cdp` и обновлённый файл `Промты гугл\2\2.txt`
 
 
 ===== FILE: Что сделано.txt =====
@@ -10807,6 +10959,18 @@ P4.016/P4.017 закрыты 26.12.2026 (счётчик `0 / 70`, коммит `
 # Что сделано — очередь D:\ai-queue
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
+
+28.12.2026 — AQ-026 — `ui.py`: параметр `overwrite=False` добавлен в `start_next_round()` и проброшен из `POST /api/round/next` до `save_round_prompt()`, устранив повторный `409 conflict` после подтверждения перезаписи; README дополнен `overwrite?` и правилами перезаписи; доказательство: сценарий 38 `test-ui.py` (первичный 200, одинаковый текст 200, другой без overwrite → 409 `conflict: true` и файл не изменён, с `overwrite: true` → 200 и новый текст).
+
+28.12.2026 — AQ-027 — `ui.py` `HTML_ARCHIVE`: добавлены `ACTIVE_DRAFT_KEY` и `switchDraftContext()`, необязательный `keyOverride` в `saveDraft()`/`restoreDraft()`; при смене `#project`, `#round` или `#base` текст сначала сохраняется под прежний ключ, затем загружается черновик нового контекста или `#body` очищается, если его нет; доказательство: `ui-draft-harness.js` в сценарии 34 `test-ui.py` — `UX_HELPERS_OK` (`P|1|1` → `Other|2|2` сохраняет прежний ключ, подставляет черновик нового, для пустого `Other|3|3` очищает `#body` и не перезаписывает `Other|2|2`).
+
+28.12.2026 — AQ-028 — `ui.py`: `start_round_run()` считает `input_sha256` входа раунда при постановке в `inbox\`, а `_run_job()` после успешного `feed.ps1` (`exit=0`) и наличия вердикта записывает `Вердикт opencode\<N>\<base>.input.sha256`, чтобы последующий `round/auto` не вызывал OpenCode повторно; доказательство: сценарий `ShaManual` в `test-ui.py` (ручной `POST /api/round/run` → `.input.sha256` создан → `/api/round/auto` с `opencodeStarted: false`).
+
+28.12.2026 — AQ-029 — `doctor.cmd`: выбор `AI_QUEUE_ROOT` выровнен со `start.cmd` и `start-ui.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue`, если каталог существует → `%~dp0`); доказательство: diff `doctor.cmd`, README и снимок (`build-test-snapshot.py --check` — OK); ручной запуск с установленным Chrome не выполнялся.
+
+28.12.2026 — AQ-030 — `README.md`: в описании `POST /api/round/auto` несуществующий `start-dialog.cmd` заменён на `start.cmd` (AQ-015); доказательство: поиск по README без `start-dialog.cmd`, `build-test-snapshot.py --check` — OK.
+
+28.12.2026 — AQ-032 — `test-ui.py` и документация под AQ-026–AQ-030: добавлены проверки 200/409 `conflict: true`/`overwrite: true` для `/api/round/next`, сценарий `switchDraftContext()` в `ui-draft-harness.js` и сценарий `ShaManual` (`round/run` → `.input.sha256` → `round/auto` с `opencodeStarted: false`); обновлены `README.md`, `test/01-context.txt`, `Что доделать.txt`, `Что сделано.txt` и снимок `test/`; доказательство: `test-ui.py` — 488 проверок, `check.cmd` — exit 0, `build-test-snapshot.py --check` — OK.
 
 28.12.2026 — AQ-009 — `ui.py` `sanitize_base()`: срезает хвостовое `.txt` без учёта регистра (`note.txt` → `note`), чтобы `save_round_prompt()`/`save_round_analysis()` не создавали `1.txt.txt`; доказательство: сценарий 38 `test-ui.py` (`sanitize_base("note.txt") == "note"`, `1.TXT` → `1`, пути `\1\note.txt` и `\1\analyze.txt`).
 

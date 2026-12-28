@@ -1527,6 +1527,7 @@ global.localStorage = {
 const MODELS = [{key: 'qwen', folder: 'Анализ qwen'}];
 let DATA = [{project: 'P', round: 3}, {project: 'P', round: 5}, {project: 'Other', round: 9}];
 let ROUND_TOUCHED = false;
+let ACTIVE_DRAFT_KEY = '';
 ''' + part_draft + r'''
 if (draftKey() !== 'ai-queue:draft:P|1|note') throw new Error('draftKey: ' + draftKey());
 els.body.value = 'Черновик ответа';
@@ -1553,6 +1554,27 @@ ROUND_TOUCHED = true;
 els.round.value = '7';
 suggestNextRound();
 if (els.round.value !== '7') throw new Error('ROUND_TOUCHED ignored');
+els.project.value = 'P';
+els.round.value = '1';
+els.base.value = '1';
+ACTIVE_DRAFT_KEY = draftKey();
+els.body.value = 'Черновик P раунд 1';
+store['ai-queue:draft:Other|2|2'] = 'Черновик Other раунд 2';
+els.project.value = 'Other';
+els.round.value = '2';
+els.base.value = '2';
+switchDraftContext();
+if (store['ai-queue:draft:P|1|1'] !== 'Черновик P раунд 1')
+  throw new Error('switchDraftContext did not save previous key');
+if (els.body.value !== 'Черновик Other раунд 2')
+  throw new Error('switchDraftContext did not restore next key: ' + els.body.value);
+els.round.value = '3';
+els.base.value = '3';
+switchDraftContext();
+if (store['ai-queue:draft:Other|2|2'] !== 'Черновик Other раунд 2')
+  throw new Error('switchDraftContext overwrote Other|2|2');
+if (els.body.value !== '')
+  throw new Error('switchDraftContext did not clear body for empty key: ' + els.body.value);
 console.log('UX_HELPERS_OK');
 '''
             copy_js = r'''
@@ -1757,6 +1779,32 @@ console.log('SCROLL_OK');
         })
         ok(st_ow == 200 and a38.read_text(encoding="utf-8").strip() == "Другой анализ",
            f"AQ-010 analysis overwrite: {st_ow}")
+
+        # AQ-026: /api/round/next — overwrite после 409 conflict не зацикливает
+        n38 = tmp / "Анализ" / today / "Проекты" / "Round38" / "Промты гугл" / "2" / "2.txt"
+        st_n1, dn1 = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 1",
+        })
+        ok(st_n1 == 200 and n38.is_file()
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 1",
+           f"round/next первичный: {st_n1} {dn1}")
+        st_n_same, _ = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 1",
+        })
+        ok(st_n_same == 200, f"round/next идемпотентность: {st_n_same}")
+        st_n_conf, dn_conf = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1, "text": "Следующий раунд версия 2",
+        })
+        ok(st_n_conf == 409 and dn_conf.get("conflict") is True
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 1",
+           f"round/next conflict: {st_n_conf} {dn_conf}")
+        st_n_ow, dn_ow = req("POST", "/api/round/next", {
+            "project": "Round38", "fromRound": 1,
+            "text": "Следующий раунд версия 2", "overwrite": True,
+        })
+        ok(st_n_ow == 200
+           and n38.read_text(encoding="utf-8").strip() == "Следующий раунд версия 2",
+           f"round/next overwrite: {st_n_ow} {dn_ow}")
 
         node = shutil.which("node")
         if node:
@@ -2434,6 +2482,36 @@ console.log('PATH_OK');
                f"39: изменённый вход должен перезапустить OpenCode: {auto}")
             ok(sha_file.read_text(encoding="utf-8").strip() == second_sha,
                "39: SHA-256 не обновлён после перезапуска")
+
+            # AQ-028: ручной POST /api/round/run записывает .input.sha256, и
+            # последующий /api/round/auto не перезапускает OpenCode.
+            st, data = req("POST", "/api/round/prompt", {
+                "project": "ShaManual", "round": 1, "base": 1,
+                "text": "Вход ручного запуска",
+            })
+            ok(st == 200, f"AQ-028: подготовка ShaManual: {st} {data}")
+            st, data = req("POST", "/api/round/run", {
+                "project": "ShaManual", "round": 1, "base": 1,
+            })
+            ok(st == 202 and data.get("job_id"), f"AQ-028: ручной round/run: {st} {data}")
+            wait_job(120)
+            man_root = tmp / "Анализ" / today / "Проекты" / "ShaManual"
+            man_sha = hashlib.sha256(
+                (man_root / "Промты гугл" / "1" / "1.txt").read_bytes()
+            ).hexdigest()
+            man_sha_file = man_root / "Вердикт opencode" / "1" / "1.input.sha256"
+            ok(man_sha_file.is_file()
+               and man_sha_file.read_text(encoding="utf-8").strip() == man_sha,
+               "AQ-028: ручной round/run не записал .input.sha256")
+            st, data = req("POST", "/api/round/auto", {
+                "project": "ShaManual", "round": 1, "base": 1, "maxRounds": 1,
+            })
+            job = wait_job(120) if st == 202 else {}
+            auto_man = (job.get("result") or {}).get("auto") or {}
+            ok(st == 202 and auto_man.get("ok") is True
+               and len(auto_man.get("processed") or []) == 1
+               and auto_man["processed"][0]["opencodeStarted"] is False,
+               f"AQ-028: round/auto перезапустил OpenCode после ручного запуска: {st} {auto_man}")
 
             st, health = req("GET", "/api/health")
             ok(st == 200 and isinstance(health, dict)

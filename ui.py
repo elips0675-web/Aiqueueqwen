@@ -412,6 +412,7 @@ let PROJECTS = [];
 let DATES = [];
 let pollTimer = null;
 let ROUND_TOUCHED = false;
+let ACTIVE_DRAFT_KEY = '';
 // Полные тексты строк подгружаются по требованию (/api/archive/detail):
 // таблица рисуется из облегчённого /api/archive?light=1.
 let DETAIL_CACHE = {};
@@ -931,7 +932,8 @@ function suggestNextRound(){
     if (roundEl) roundEl.value = String(maxR + 1);
   }
   updatePathPreview();
-  if (typeof restoreDraft === 'function') restoreDraft();
+  if (typeof switchDraftContext === 'function') switchDraftContext();
+  else if (typeof restoreDraft === 'function') restoreDraft();
 }
 function updatePathPreview(){
   const el = document.getElementById('path-preview');
@@ -958,20 +960,39 @@ function draftKey(){
   const b = normBaseClient(bEl && bEl.value, r);
   return 'ai-queue:draft:' + p + '|' + r + '|' + b;
 }
-function saveDraft(){
+function saveDraft(keyOverride){
   try {
     const el = document.getElementById('body');
     if (!el) return;
-    if (el.value) localStorage.setItem(draftKey(), el.value);
-    else localStorage.removeItem(draftKey());
+    const key = keyOverride || draftKey();
+    ACTIVE_DRAFT_KEY = key;
+    if (el.value) localStorage.setItem(key, el.value);
+    else localStorage.removeItem(key);
   } catch (e) {}
 }
-function restoreDraft(){
+function restoreDraft(keyOverride){
   try {
     const el = document.getElementById('body');
-    if (!el || el.value) return;
-    const saved = localStorage.getItem(draftKey());
+    if (!el) return;
+    const key = keyOverride || draftKey();
+    ACTIVE_DRAFT_KEY = key;
+    if (el.value) return;
+    const saved = localStorage.getItem(key);
     if (saved) el.value = saved;
+  } catch (e) {}
+}
+function switchDraftContext(){
+  try {
+    const el = document.getElementById('body');
+    const prevKey = ACTIVE_DRAFT_KEY;
+    const nextKey = draftKey();
+    if (prevKey && prevKey !== nextKey) saveDraft(prevKey);
+    ACTIVE_DRAFT_KEY = nextKey;
+    if (el && prevKey && prevKey !== nextKey) {
+      el.value = localStorage.getItem(nextKey) || '';
+    } else {
+      restoreDraft(nextKey);
+    }
   } catch (e) {}
 }
 function clearDraft(){
@@ -1037,27 +1058,21 @@ async function copyPrompt(i){
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
 (function bindArchiveForm(){
-  const proj = document.getElementById('project');
-  if (proj) {
-    const onProj = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
-    proj.addEventListener('input', onProj);
-    proj.addEventListener('change', onProj);
-  }
   const rnd = document.getElementById('round');
   if (rnd) {
-    const onRound = () => { ROUND_TOUCHED = true; updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    const onRound = () => { ROUND_TOUCHED = true; updatePathPreview(); switchDraftContext(); };
     rnd.addEventListener('input', onRound);
     rnd.addEventListener('change', onRound);
   }
-  ['base', 'model'].forEach(id => {
+  ['project', 'base', 'model'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
-    const onField = () => { updatePathPreview(); saveDraft(); if (typeof restoreDraft === 'function') restoreDraft(); };
+    const onField = () => { updatePathPreview(); switchDraftContext(); };
     el.addEventListener('input', onField);
     el.addEventListener('change', onField);
   });
   const bodyEl = document.getElementById('body');
-  if (bodyEl) bodyEl.addEventListener('input', saveDraft);
+  if (bodyEl) bodyEl.addEventListener('input', () => saveDraft());
 })();
 window.addEventListener('beforeunload', e => {
   const body = document.getElementById('body');
@@ -1515,10 +1530,23 @@ def _run_job(entry):
     result = prefix.strip()
     round_res = None
     try:
-        result = (prefix + run_feed(sync_only=sync_only, only_file=only_file)).strip()
+        feed_out = run_feed(sync_only=sync_only, only_file=only_file)
+        result = (prefix + feed_out).strip()
         if not sync_only:
             sync_archive_from_queue()
             round_res = round_snapshot()
+            if (meta.get("round") is not None and meta.get("input_sha256")
+                    and _feed_output_ok(feed_out)
+                    and round_res and round_res.get("verdict")):
+                proj_dir = resolve_project_dir(
+                    str(meta.get("project") or ""), meta.get("dateKey")
+                )
+                sha_file = _round_sha_path(
+                    proj_dir, int(meta["round"]), str(meta.get("base") or "")
+                )
+                with SAVE_LOCK:
+                    sha_file.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_write(sha_file, str(meta["input_sha256"]) + "\n")
     except Exception as exc:  # noqa: BLE001 - задача не должна оставлять running=True
         result = (result + f"\nОшибка: {exc}").strip()
         round_res = round_snapshot()
@@ -1718,9 +1746,11 @@ def start_round_run(project, date_key, round_no, base):
     dk = project_date_key(proj_dir)
     content = _round_prompt_content(proj_dir, n, b)
     prompt_path = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
+    input_sha = _round_input_sha256(proj_dir, n, b)
     fname = _round_inbox_add(proj_dir, dk, n, b, content)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
-    meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b}
+    meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b,
+            "input_sha256": input_sha}
     job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
@@ -1992,7 +2022,7 @@ def _run_auto_job(entry):
     return "\n".join(lines).strip(), result
 
 
-def start_next_round(project, date_key, from_round, text, run=False):
+def start_next_round(project, date_key, from_round, text, run=False, overwrite=False):
     proj_dir = resolve_project_dir(project, date_key)
     dk = project_date_key(proj_dir)
     if str(from_round or "").strip():
@@ -2006,7 +2036,9 @@ def start_next_round(project, date_key, from_round, text, run=False):
                     if child.is_dir() and child.name.isdigit():
                         rounds.add(int(child.name))
         next_n = max(rounds, default=0) + 1
-    return save_round_prompt(proj_dir.name, dk, next_n, str(next_n), text, run)
+    return save_round_prompt(
+        proj_dir.name, dk, next_n, str(next_n), text, run, overwrite=overwrite
+    )
 
 
 # --- Диалог «Режим ИИ Google <-> deepseek <-> mimo» без txt-файлов ---
@@ -4087,6 +4119,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("fromRound"),
                     text,
                     bool(payload.get("run")),
+                    bool(payload.get("overwrite")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})

@@ -2,6 +2,18 @@
 
 Журнал закрытых фактов. Сверху — свежее. Формат: `ДД.ММ.ГГГГ — ID — короткий факт (доказательство)`.
 
+28.12.2026 — AQ-026 — `ui.py`: параметр `overwrite=False` добавлен в `start_next_round()` и проброшен из `POST /api/round/next` до `save_round_prompt()`, устранив повторный `409 conflict` после подтверждения перезаписи; README дополнен `overwrite?` и правилами перезаписи; доказательство: сценарий 38 `test-ui.py` (первичный 200, одинаковый текст 200, другой без overwrite → 409 `conflict: true` и файл не изменён, с `overwrite: true` → 200 и новый текст).
+
+28.12.2026 — AQ-027 — `ui.py` `HTML_ARCHIVE`: добавлены `ACTIVE_DRAFT_KEY` и `switchDraftContext()`, необязательный `keyOverride` в `saveDraft()`/`restoreDraft()`; при смене `#project`, `#round` или `#base` текст сначала сохраняется под прежний ключ, затем загружается черновик нового контекста или `#body` очищается, если его нет; доказательство: `ui-draft-harness.js` в сценарии 34 `test-ui.py` — `UX_HELPERS_OK` (`P|1|1` → `Other|2|2` сохраняет прежний ключ, подставляет черновик нового, для пустого `Other|3|3` очищает `#body` и не перезаписывает `Other|2|2`).
+
+28.12.2026 — AQ-028 — `ui.py`: `start_round_run()` считает `input_sha256` входа раунда при постановке в `inbox\`, а `_run_job()` после успешного `feed.ps1` (`exit=0`) и наличия вердикта записывает `Вердикт opencode\<N>\<base>.input.sha256`, чтобы последующий `round/auto` не вызывал OpenCode повторно; доказательство: сценарий `ShaManual` в `test-ui.py` (ручной `POST /api/round/run` → `.input.sha256` создан → `/api/round/auto` с `opencodeStarted: false`).
+
+28.12.2026 — AQ-029 — `doctor.cmd`: выбор `AI_QUEUE_ROOT` выровнен со `start.cmd` и `start-ui.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue`, если каталог существует → `%~dp0`); доказательство: diff `doctor.cmd`, README и снимок (`build-test-snapshot.py --check` — OK); ручной запуск с установленным Chrome не выполнялся.
+
+28.12.2026 — AQ-030 — `README.md`: в описании `POST /api/round/auto` несуществующий `start-dialog.cmd` заменён на `start.cmd` (AQ-015); доказательство: поиск по README без `start-dialog.cmd`, `build-test-snapshot.py --check` — OK.
+
+28.12.2026 — AQ-032 — `test-ui.py` и документация под AQ-026–AQ-030: добавлены проверки 200/409 `conflict: true`/`overwrite: true` для `/api/round/next`, сценарий `switchDraftContext()` в `ui-draft-harness.js` и сценарий `ShaManual` (`round/run` → `.input.sha256` → `round/auto` с `opencodeStarted: false`); обновлены `README.md`, `test/01-context.txt`, `Что доделать.txt`, `Что сделано.txt` и снимок `test/`; доказательство: `test-ui.py` — 488 проверок, `check.cmd` — exit 0, `build-test-snapshot.py --check` — OK.
+
 28.12.2026 — AQ-009 — `ui.py` `sanitize_base()`: срезает хвостовое `.txt` без учёта регистра (`note.txt` → `note`), чтобы `save_round_prompt()`/`save_round_analysis()` не создавали `1.txt.txt`; доказательство: сценарий 38 `test-ui.py` (`sanitize_base("note.txt") == "note"`, `1.TXT` → `1`, пути `\1\note.txt` и `\1\analyze.txt`).
 
 28.12.2026 — AQ-010 — `ui.py`: `_write_round_file()`, `overwrite` в `save_round_prompt()`/`save_round_analysis()` и `/api/round/prompt|analysis`; одинаковый текст идемпотентен (200), другой без `overwrite=true` → 409 `conflict: true` без изменения старого файла, с `overwrite=true` → 200; UI `postJson` при 409 `conflict` спрашивает `confirm()` и повторяет с `overwrite: true`; доказательство: сценарий 38 `test-ui.py` (prompt и analysis: 200/409/overwrite, старый текст сохранён при 409).

@@ -2,7 +2,13 @@
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
 set "FAILS=0"
-if not defined AI_QUEUE_ROOT set "AI_QUEUE_ROOT=%~dp0"
+if not defined AI_QUEUE_ROOT (
+    if exist "D:\ai-queue" (
+        set "AI_QUEUE_ROOT=D:\ai-queue"
+    ) else (
+        set "AI_QUEUE_ROOT=%~dp0"
+    )
+)
 if not defined DIALOG_GOOGLE_CDP_URL set "DIALOG_GOOGLE_CDP_URL=http://127.0.0.1:9222"
 
 for %%F in (feed.ps1 agent-prompt.txt opencode.jsonc ui.py round.py) do (
