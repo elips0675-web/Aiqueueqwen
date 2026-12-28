@@ -17,7 +17,7 @@
 `-OnlyFile`; UX — `render()` без `DATA.indexOf`, `beforeunload`, `#path-preview`
 и автоподстановка следующего раунда, кнопка «Копировать» у каждого `<pre>` в
 модалках, автоскролл `#dlg-out` у нижней границы, черновик `#body` в
-`localStorage`; `test-ui.py` расширен до 493 проверок — сценарии 38–40б и
+`localStorage`; `test-ui.py` расширен до 510 проверок — сценарии 30б, 38–40б и
 Node-харнессы; `check.cmd` exit 0; снимок пересобран). В `test/01-context.txt`
 исправлены адрес репозитория (`Aiqueue` вместо `Aiqueueqwen`) и дата среза;
 счётчик `открыто / закрыто: 0 / 87`, в `Что сделано.txt` — 92 записи
@@ -46,10 +46,18 @@ AQ-033 (DOM-фильтр ловит вложенные `aria-hidden` «Ещё N�
 `ui-aq031-dom-harness.js` исполняет фактический `eval_expr` из `ui.py`),
 AQ-034 (`postJson` вызывает `clearDraft()` и после успешного
 `/api/round/auto`; `ui-draft-auto-harness.js`) и AQ-035 (пометка в
-исторической записи AQ-011). `test-ui.py` расширен до 493 проверок
-(сценарии 38 и 39, Node-харнессы `ui-draft-harness.js` и др.), `check.cmd`
-exit 0, снимок пересобран. Счётчик — `0 / 97`, в `Что сделано.txt` — 102
-записи (AQ-001–AQ-035, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
+исторической записи AQ-011). Затем по срезу `8.txt` закрыты AQ-036
+(монотонный `NEXT_JOB_ID` под `JOB_LOCK` вместо `CURRENT_JOB["id"] +
+len(JOB_QUEUE) + 1`), AQ-037 (резервация слота `JOB_RESERVED` до записи в
+`inbox\` в `start_round_run()`, `save_archive(run=True)` и плоском
+`/api/save (run=true)`; при 409 файл в `inbox\` не создаётся, архивная
+копия остаётся, `queue-map.json` не меняется, `start_dialog()` видит
+резерв) и AQ-038 (чтение `dialog_is_running()` под `JOB_LOCK` в
+`/api/job` и `health_payload()` — единый снимок задачи и диалога).
+`test-ui.py` расширен до 510 проверок (сценарии 30б, 38 и 39,
+Node-харнессы `ui-draft-harness.js` и др.), `check.cmd` exit 0, снимок
+пересобран. Счётчик — `0 / 100`, в `Что сделано.txt` — 105 записей
+(AQ-001–AQ-038, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
 P4.001–P4.036); `Анализ ИИ чатов` автоматически не генерируется.
 
 Обновлено 26.12.2026: к аудиту 25.12.2026 (оценка 8/10, закрыты P3.001–P3.010)
@@ -137,7 +145,8 @@ D:\ai-queue на момент среза 25.12.2026 — в эту копию run
 aa6d056), закрыты P3.001–P3.013, P4.001–P4.036, AQ-001–AQ-025. По разборам
 `4.txt`/`5.txt` 28.12.2026 заведены AQ-026–AQ-032; закрыты AQ-026–AQ-030 и
 AQ-032, затем живым Chrome CDP-прогоном закрыт AQ-031; по срезу `7.txt`
-закрыты AQ-033–AQ-035 — всего `открыто / закрыто: 0 / 97`.
+закрыты AQ-033–AQ-035; по срезу `8.txt` закрыты AQ-036–AQ-038 — всего
+`открыто / закрыто: 0 / 100`.
 
 В runtime обработан один файл (`2026-12-25_001__note.txt`,
 статус `скормил`): по одному файлу в `done/`, `verdicts/`, `logs/`; `inbox/`,
@@ -149,9 +158,10 @@ AQ-032, затем живым Chrome CDP-прогоном закрыт AQ-031; �
 соответственно 0 / 87 и 92 записи (AQ-001–AQ-025, P1.001–P1.014,
 P2.001–P2.004, P3.001–P3.013, P4.001–P4.036); затем по `4.txt`/`5.txt`
 заведены AQ-026–AQ-032 и закрыты AQ-026–AQ-030, AQ-032, а живым Chrome
-CDP-прогоном — AQ-031; по `7.txt` заведены и закрыты AQ-033–AQ-035:
-сейчас `0 / 97` и 102 записи (AQ-001–AQ-035, P1.001–P1.014,
-P2.001–P2.004, P3.001–P3.013, P4.001–P4.036).
+CDP-прогоном — AQ-031; по `7.txt` заведены и закрыты AQ-033–AQ-035; по
+`8.txt` заведены и закрыты AQ-036–AQ-038: сейчас `0 / 100` и 105 записей
+(AQ-001–AQ-038, P1.001–P1.014, P2.001–P2.004, P3.001–P3.013,
+P4.001–P4.036).
 
 ## 1. Назначение
 
@@ -190,7 +200,7 @@ Russian.` и задаёт режим только чтения, один из т
 |---|---|
 | `feed.ps1` | Раздатчик очереди (Windows PowerShell 5.1, UTF-8 с BOM): `-OnlyFile`, строка-ссылка для дубля SHA-256, вход всегда через `--file`, `[System.IO.File]::Replace` и retry `state.tsv`, `-LogMaxFiles` |
 | `test-feed.ps1` | Автотест очереди с подменным `opencode.cmd` (UTF-8 с BOM), без LLM |
-| `test-ui.py` | HTTP-проверки `ui.py` без LLM (493 проверки): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
+| `test-ui.py` | HTTP-проверки `ui.py` без LLM (510 проверок): временный `AI_QUEUE_ROOT`, подменный `opencode.cmd`, реальный `feed.ps1`, mock CDP, Node-харнессы UX; stdlib |
 | `check.cmd` | Единая команда проверки: `test-feed.ps1` + `py_compile` + `test-ui.py` + снимок `--check` |
 | `agent-prompt.txt` | Системный промт разбора (UTF-8 без BOM, компактный английский с ответом по-русски): маркеры `===VERDICT===`/`===GOOGLE_PROMPT===`/`===END===`, фразы «поиск по базе не вызывался»/«не проверено»/«теория», путь к `mcp-kb-server.mjs` и инструменты MCP (P4.035) |
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
@@ -200,7 +210,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `doctor.cmd` | Чеклист окружения (AQ-020, AQ-029): выбор `AI_QUEUE_ROOT` как в `start.cmd` (`AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`), `[OK]/[WARN]/[FAIL]` для файлов, `python`/`node`/`opencode`, профиля Chrome и `/json/version`; exit 1 при `[FAIL]` |
 | `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `auto` (авто-этапы OpenCode → Google CDP → следующий раунд), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
-| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, `0 / 97`; закрытые перенесены в `Что сделано.txt`) |
+| `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, `0 / 100`; закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
 | `.gitignore` | Скрывает runtime-данные, `queue-map.json`, `quarantine/`, `feed.lock`, `state.tsv.*.tmp`, `Анализ/`, `__pycache__/` |
 | `tools/build-test-snapshot.py` | Генератор этого снимка, `--check` проверяет актуальность (в тела файлов не входит); git-метаданные — только ветка, без `commit`/`dirty`, поэтому проверка не ломается после коммитов |
@@ -367,7 +377,8 @@ Python 3.14.6, только стандартная библиотека. Слу�
 `ui`; при запуске открывает браузер. Константы: `MAX_BODY_BYTES = 5 * 1024 * 1024`,
 `SAVE_LOCK` (блокировка сохранения/синхронизации), `JOB_LOCK`, `CURRENT_JOB`
 (`id`, `running`, `mode`, `started_at`, `finished_at`, `output`, `result`),
-`QUEUE_MAP = ROOT / "queue-map.json"`, `QUARANTINE = ROOT / "quarantine"`.
+`NEXT_JOB_ID`/`JOB_RESERVED` (AQ-036/AQ-037), `QUEUE_MAP = ROOT / "queue-map.json"`,
+`QUARANTINE = ROOT / "quarantine"`.
 Все записи файлов идут через `atomic_write()` (tmp + `os.replace`), чтобы
 `feed.ps1` и парсер архива не увидели недописанный файл; `read_state()`
 повторяет открытие до 10 раз по 100 мс при sharing violation и читает
@@ -426,7 +437,8 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   синхронно `feed.ps1 -SyncOnly`, ответ 200 с текстом вызова; `run=true` →
   фоновая задача `feed.ps1` и затем `sync_archive_from_queue()`, ответ 202
   `{job_id, message}`; при занятой задаче запуск встаёт в FIFO-очередь до 32
-  задач, 409 — только при переполнении, тогда копия из `inbox\` убирается
+  задач, 409 — только при переполнении; слот резервируется до записи в
+  `inbox\` (AQ-037), поэтому при 409 копия в `inbox\` не создаётся
   (архивная копия в `Вход\` остаётся, запуск позже вручную), очередь
   стартует автоматически после завершения текущей задачи.
 - `POST /api/round/prompt` (`project`, `dateKey?`, `round`, `base?`, `text`,
@@ -494,15 +506,17 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
 - `GET /api/state` — JSON-массив строк `state.tsv` (`csv.DictReader`,
   разделитель `\t`).
 - `GET /api/job` — JSON `CURRENT_JOB` под `JOB_LOCK` плюс актуальное
-  `queued = len(JOB_QUEUE)` (стартовое значение: `id: 0`, `running: false`,
-  `output: "Готово."`, `queued: 0`, `last_output: ""`).
+  `queued = len(JOB_QUEUE)` и `dialog_running = dialog_is_running()`,
+  прочитанное под тем же `JOB_LOCK` (AQ-038; стартовое значение: `id: 0`,
+  `running: false`, `output: "Готово."`, `queued: 0`, `last_output: ""`).
 - `GET /api/health` (AQ-014) — `{opencode, agentPrompt, cdpConfigured,
   cdpReachable, cdpUrl, cdpError, jobRunning, jobQueued, dialogRunning}`:
   `opencode` — найден CLI, `agentPrompt` — есть `agent-prompt.txt`,
   `cdpConfigured`/`cdpUrl` — валидный loopback `DIALOG_GOOGLE_CDP_URL`,
   `cdpReachable` — `GET <cdpUrl>/json/version` (таймаут 1.5 с), внешний адрес
-  даёт `cdpConfigured: false` и ошибку про loopback; в шапке архива
-  `#health-bar` (`loadHealth()`).
+  даёт `cdpConfigured: false` и ошибку про loopback; `jobRunning`,
+  `jobQueued` и `dialogRunning` берутся одним снимком под `JOB_LOCK`
+  (AQ-038); в шапке архива `#health-bar` (`loadHealth()`).
 - `GET /api/file?path=...` — читает только существующий файл, у которого
   `resolved.parent` входит в `{verdicts, prompts, logs, done, inbox, failed}`
   (иначе 404). `state.tsv`, `agent-prompt.txt`, `README.md`, `..` и выход из
@@ -510,8 +524,8 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
 - `POST /api/save` — прежний JSON `{slug, text, run}`: без `project` пишет
   только `inbox\<name>` под `SAVE_LOCK` и вызывает `feed.ps1`; с непустым
   `project` идёт по ветке `save_archive()`. `run=false` — синхронно
-  `-SyncOnly` (200), `run=true` — фоново (202; 409 — при переполнении
-  очереди задач).
+  `-SyncOnly` (200), `run=true` — фоново (202; слот резервируется до записи
+  в `inbox\`, поэтому при 409 файл в `inbox\` не создаётся — AQ-037).
 - `POST /api/run` — фоновая задача полного `feed.ps1` (обрабатывает всю
   очередь `inbox\`), затем `sync_archive_from_queue()`; ответ 202 `{job_id,
   message}`, при занятой задаче — в очередь (тот же 202 со следующим
@@ -644,8 +658,9 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   фоновые задачи очереди взаимно исключаются (`JOB_LOCK` → `DIALOG_LOCK`):
   во время диалога `/api/run`, `/api/archive/save` с `run: true`,
   `/api/save` с `run: true`, `/api/round/prompt|run|next` с запуском
-  получают 409 «идёт диалог…» (копия `inbox\` откатывается, архивная в
-  `Вход\` остаётся), а во время задачи очереди или непустой `JOB_QUEUE`
+  получают 409 «идёт диалог…» (слот не резервируется, копия `inbox\` не
+  создаётся — AQ-037, архивная в `Вход\` остаётся), а во время задачи
+  очереди, непустой `JOB_QUEUE` или активной резервации `JOB_RESERVED`
   `POST /api/dialog/start` — 409 «Идёт задача очереди…». `GET /api/job`
   отдаёт `dialog_running` (P4.032), на `/queue` индикатор `#dlg-state` и
   `refreshActivity()` опрашивает `/api/job` каждые 3 с. Экран архива
@@ -688,12 +703,17 @@ Windows (CON, NUL, COM1… — добавляется `_`); `sanitize_base()` д
   400; больше `MAX_BODY_BYTES` → 413 (тело не читается). Разбор JSON и
   проверка, что это объект, обёрнуты в `try/except (ValueError,
   UnicodeDecodeError)` → HTTP 400 с JSON-ошибкой.
-- Фоновые задачи: `start_background_job(sync_only, prefix)` под `JOB_LOCK`
-  возвращает пару `(job_id, reason)`: ставит задачу в FIFO-очередь
-  `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`), если `CURRENT_JOB["running"]`;
-  при переполнении — `(None, "очередь задач переполнена (лимит 32)")` → 409,
+- Фоновые задачи: `start_background_job(sync_only, prefix, reserved=False)`
+  под `JOB_LOCK` возвращает пару `(job_id, reason)`: ставит задачу в
+  FIFO-очередь `JOB_QUEUE` (лимит `MAX_JOB_QUEUE = 32`, в проверке
+  учитываются `JOB_RESERVED`), если `CURRENT_JOB["running"]`; при
+  переполнении — `(None, "очередь задач переполнена (лимит 32)")` → 409,
   во время диалога — `(None, "идёт диалог …")` → 409 (причина фиксируется под
-  `JOB_LOCK` и не пересчитывается после его отпускания). Свободная задача сразу стартует: увеличивается `id`, ставится
+  `JOB_LOCK` и не пересчитывается после его отпускания). `job_id` берётся
+  из монотонного `NEXT_JOB_ID` (AQ-036); `reserve_background_job()` /
+  `release_job_reservation()` и флаг `reserved=True` (AQ-037) резервируют
+  слот до записи файла в `inbox\` и снимают резерв при постановке.
+  Свободная задача сразу стартует: увеличивается `id`, ставится
   `running=true`, `mode` (`sync`/`run`), `started_at`,
   `output = prefix + "Выполняется..."`, `queued = len(JOB_QUEUE)` и стартует
   daemon-поток-диспетчер. Диспетчер выполняет `run_feed(sync_only=...)`,
@@ -1146,10 +1166,20 @@ google=opencode/deepseek-v4.1-flash-free,ollama=ollama/qwen2.5-coder:14b
 26.12.2026 на Chrome 159 прошёл (см. сценарий 36 выше), и P4.016/P4.017
 закрыты (коммит aa6d056, счётчик `0 / 70`).
 
-Проверено 28.12.2026 (AQ-008–AQ-035): `py_compile ui.py round.py test-ui.py`
+Проверено 28.12.2026 (AQ-008–AQ-038): `py_compile ui.py round.py test-ui.py`
 — exit 0; `python -B tools\build-test-snapshot.py` — снимок пересобран;
 `check.cmd` — exit 0 (`test-feed.ps1` exit 0, `test-ui.py` — «OK: test-ui.py
-прошёл все проверки (493)», снимок актуален). В сценариях 38–40б
+прошёл все проверки (510)», снимок актуален). Сценарий 30б: монотонный
+`NEXT_JOB_ID` (при `CURRENT_JOB["id"] = 7` и `NEXT_JOB_ID ≥ 100` новая
+задача получает `NEXT_JOB_ID + 1`, следующая — следующий монотонный id);
+`reserve_background_job()` блокирует `/api/dialog/start` (409 «задача
+очереди»), после `release_job_reservation()` `JOB_RESERVED == 0`; при
+`MAX_JOB_QUEUE = 1` и двух медленных задачах `/api/archive/save (run=true)`,
+`/api/round/prompt (run=true)` и `/api/save (run=true)` получают 409,
+шпион `atomic_write` фиксирует ноль записей в `inbox\`, `queue-map.json`
+не изменён, архивная копия в `Вход\` сохранена (AQ-036/AQ-037); шпион
+`dialog_is_running` подтверждает `JOB_LOCK.locked()` при вызовах из
+`health_payload()` и `GET /api/job` (AQ-038). В сценариях 38–40б
 проверены: `sanitize_base("note.txt") == "note"`, 200/409 `conflict: true`/
 `overwrite: true` для `/api/round/prompt`, `/api/round/analysis` и
 `/api/round/next` (первичный 200, тот же текст 200, 409 без изменения
@@ -1207,11 +1237,13 @@ AQ-034), сводка последних двух успешных ходов в
   транслируется: интерфейс показывает `running=true`, число ожидающих
   (`в очереди: N`) и итог предыдущей задачи (`last_output`), после
   завершения — итоговый `output`.
-- Если очередь задач переполнена (32 задачи): `save_archive` отвечает 409 и
-  убирает копию из `inbox\` (архивная копия в `Вход\` остаётся); плоский
-  `/api/save` без проекта оставляет файл в `inbox\` (это его единственная
-  копия). При обычной занятости копия остаётся в `inbox\` и обрабатывается
-  своей задачей в очереди автоматически.
+- Если очередь задач переполнена (32 задачи) или идёт диалог: `save_archive`
+  с `run=true` отвечает 409, слот резервируется до записи (AQ-037), поэтому
+  копия в `inbox\` не создаётся, `queue-map.json` не меняется, а архивная
+  копия в `Вход\` остаётся; плоский `/api/save` с `run=true` тоже отвечает
+  409 без записи в `inbox\` (оставьте запуск на позже/`run=false`). При
+  обычной занятости копия остаётся в `inbox\` и обрабатывается своей задачей
+  в очереди автоматически.
 - `sync_archive_from_queue()` в интерфейсе вызывается после фонового
   прогона; если `feed.ps1` запущен из консоли, архив сам не обновится до
   следующего действия в интерфейсе (кнопка «Обновить» его не синхронизирует,

@@ -1215,6 +1215,136 @@ def main():
         wait_idle_job()
         os.environ["FAKE_OPENCODE_MODE"] = ""
 
+        # 30б. AQ-036–AQ-038: монотонный NEXT_JOB_ID, резервация слота до
+        # записи в inbox и атомарный снимок /api/job + /api/health под JOB_LOCK.
+        with ui.JOB_LOCK:
+            ui.NEXT_JOB_ID = max(ui.NEXT_JOB_ID, 100)
+            ui.CURRENT_JOB["id"] = 7  # старый расчёт дал бы id=8
+            expected_mono = ui.NEXT_JOB_ID + 1
+        st, mono1 = req("POST", "/api/run", {})
+        ok(st == 202 and mono1.get("job_id") == expected_mono,
+           f"AQ-036: job_id не от монотонного счётчика: {st} {mono1}, "
+           f"ожидался {expected_mono}")
+        job = wait_job()
+        wait_idle_job()
+        ok(job.get("id") == expected_mono,
+           f"AQ-036: CURRENT_JOB.id={job.get('id')}, ожидался {expected_mono}")
+        with ui.JOB_LOCK:
+            next_mono = ui.NEXT_JOB_ID + 1
+        st, mono2 = req("POST", "/api/run", {})
+        ok(st == 202 and mono2.get("job_id") == next_mono,
+           f"AQ-036: следующий job_id не монотонный: {st} {mono2}, "
+           f"ожидался {next_mono}")
+        wait_job()
+        wait_idle_job()
+
+        reserved_ok, reserved_reason = ui.reserve_background_job()
+        ok(reserved_ok, f"AQ-037: слот не зарезервирован: {reserved_reason}")
+        try:
+            st, dlg_res = req("POST", "/api/dialog/start",
+                              {"question": "резерв слота", "maxTurns": 1})
+            ok(st == 409 and "задача очереди" in (dlg_res.get("message") or ""),
+               f"AQ-037: диалог не видит зарезервированный слот: {st} {dlg_res}")
+        finally:
+            ui.release_job_reservation()
+        with ui.JOB_LOCK:
+            ok(ui.JOB_RESERVED == 0,
+               f"AQ-037: утечка резервации JOB_RESERVED={ui.JOB_RESERVED}")
+
+        os.environ["FAKE_OPENCODE_MODE"] = "slow"
+        st, busy1 = req("POST", "/api/run", {})
+        st2, busy2 = req("POST", "/api/run", {})
+        ok(st == 202 and st2 == 202
+           and busy2.get("job_id") == busy1.get("job_id", 0) + 1,
+           f"AQ-036/037: очередь не набрана: {st} {busy1} / {st2} {busy2}")
+        old_max37 = ui.MAX_JOB_QUEUE
+        inbox_writes37 = []
+        orig_atomic_write = ui.atomic_write
+
+        def spy_atomic_write(path, content):
+            try:
+                p = Path(path)
+                if p.parent == ui.INBOX:
+                    inbox_writes37.append(p.name)
+            except TypeError:
+                pass
+            return orig_atomic_write(path, content)
+
+        ui.atomic_write = spy_atomic_write
+        try:
+            ui.MAX_JOB_QUEUE = 1  # running=1 + queue=1 → новые запуски 409
+            inbox_dir37 = tmp / "inbox"
+            inbox_before37 = ({p.name for p in inbox_dir37.glob("*")}
+                              if inbox_dir37.is_dir() else set())
+            qmap_path37 = tmp / "queue-map.json"
+            qmap_before37 = (qmap_path37.read_bytes()
+                             if qmap_path37.is_file() else None)
+            st_a, data_a = req("POST", "/api/archive/save", {
+                "project": "Lock37", "slug": "busy37",
+                "text": "Текст AQ-037 archive", "run": True,
+            })
+            st_p, data_p = req("POST", "/api/round/prompt", {
+                "project": "Lock37", "round": 1, "base": "1",
+                "text": "Промт AQ-037", "run": False,
+            })
+            st_r, data_r = req("POST", "/api/round/prompt", {
+                "project": "Lock37", "round": 1, "base": "1",
+                "text": "Промт AQ-037", "run": True,
+            })
+            st_s, data_s = req("POST", "/api/save", {
+                "slug": "busy37save", "text": "Текст AQ-037 save", "run": True,
+            })
+            inbox_after37 = ({p.name for p in inbox_dir37.glob("*")}
+                             if inbox_dir37.is_dir() else set())
+            qmap_after37 = (qmap_path37.read_bytes()
+                            if qmap_path37.is_file() else None)
+        finally:
+            ui.atomic_write = orig_atomic_write
+            ui.MAX_JOB_QUEUE = old_max37
+        ok(st_a == 409 and "переполнена" in (data_a.get("message") or "")
+           and "сохранён в архиве" in (data_a.get("message") or "")
+           and "не создана" in (data_a.get("message") or ""),
+           f"AQ-037: archive/save не отклонил запуск до inbox: {st_a} {data_a}")
+        ok(st_p == 200, f"AQ-037: подготовка промта: {st_p} {data_p}")
+        ok(st_r == 409 and "переполнена" in (data_r.get("message") or ""),
+           f"AQ-037: round/prompt run=true: {st_r} {data_r}")
+        ok(st_s == 409 and "переполнена" in (data_s.get("message") or ""),
+           f"AQ-037: /api/save run=true: {st_s} {data_s}")
+        ok(not inbox_writes37 and inbox_after37 == inbox_before37,
+           f"AQ-037: отклонённый запуск писал в inbox: {inbox_writes37} "
+           f"{sorted(inbox_after37 - inbox_before37)}")
+        ok(qmap_after37 == qmap_before37,
+           "AQ-037: отклонённый round/run изменил queue-map.json")
+        arch37 = list((tmp / "Анализ").glob("*/Проекты/Lock37/Вход/*busy37*.txt"))
+        ok(len(arch37) == 1,
+           f"AQ-037: архивная копия при 409 не сохранена: {arch37}")
+        with ui.JOB_LOCK:
+            ok(ui.JOB_RESERVED == 0,
+               f"AQ-037: JOB_RESERVED после отказов = {ui.JOB_RESERVED}")
+        wait_job()
+        wait_idle_job()
+        os.environ["FAKE_OPENCODE_MODE"] = ""
+
+        lock_seen38 = []
+        orig_dialog_is_running = ui.dialog_is_running
+
+        def spy_dialog_is_running():
+            lock_seen38.append(ui.JOB_LOCK.locked())
+            return orig_dialog_is_running()
+
+        ui.dialog_is_running = spy_dialog_is_running
+        try:
+            hp38 = ui.health_payload()
+            st_j38, job_snap38 = req("GET", "/api/job")
+        finally:
+            ui.dialog_is_running = orig_dialog_is_running
+        ok(st_j38 == 200 and lock_seen38 and all(lock_seen38),
+           f"AQ-038: dialog_is_running читается вне JOB_LOCK: "
+           f"st={st_j38} lock_seen={lock_seen38}")
+        ok("dialogRunning" in hp38 and job_snap38.get("dialog_running") is False,
+           f"AQ-038: /api/health или /api/job без состояния диалога: "
+           f"{hp38.get('dialogRunning')!r} {job_snap38.get('dialog_running')!r}")
+
         # 31. P4.020: общий дедлайн диалога и завершение дерева процесса при «Стоп»
         os.environ["DIALOG_TOTAL_TIMEOUT"] = "2"
         os.environ["FAKE_OPENCODE_MODE"] = "slow"

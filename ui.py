@@ -58,6 +58,10 @@ JOB_LOCK = threading.Lock()
 # отклоняется, а встаёт в очередь; 409 — только при переполнении.
 MAX_JOB_QUEUE = 32
 JOB_QUEUE = deque()
+# AQ-036: монотонный счётчик id задач (не зависит от длины очереди).
+NEXT_JOB_ID = 0
+# AQ-037: слоты, зарезервированные под ещё не поставленную задачу.
+JOB_RESERVED = 0
 CURRENT_JOB = {
     "id": 0, "running": False, "mode": "",
     "started_at": "", "finished_at": "", "output": "Готово.",
@@ -1485,6 +1489,42 @@ def run_feed(sync_only: bool = False, only_file: str = "", timeout: int = 600) -
     return f"exit={proc.returncode}\n{stdout}{stderr}".strip()
 
 
+def _job_reject_reason_locked():
+    """Причина отказа новой задаче; вызывать только под JOB_LOCK (AQ-036/037)."""
+    if dialog_is_running():
+        return ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
+                "не запускается одновременно с ним")
+    total = ((1 if CURRENT_JOB["running"] else 0)
+             + len(JOB_QUEUE) + JOB_RESERVED)
+    if total >= 1 + MAX_JOB_QUEUE:
+        return f"очередь задач переполнена (лимит {MAX_JOB_QUEUE})"
+    return ""
+
+
+def reserve_background_job():
+    """AQ-037: зарезервировать слот очереди до записи файла в inbox.
+
+    Возвращает (True, "") или (False, причина). Резервация не даёт другому
+    запросу занять последний слот между записью inbox-файла и постановкой
+    задачи, а start_dialog() видит её как занятую очередь.
+    """
+    global JOB_RESERVED
+    with JOB_LOCK:
+        reason = _job_reject_reason_locked()
+        if reason:
+            return False, reason
+        JOB_RESERVED += 1
+        return True, ""
+
+
+def release_job_reservation():
+    """Снять неиспользованную резервацию слота (AQ-037)."""
+    global JOB_RESERVED
+    with JOB_LOCK:
+        if JOB_RESERVED > 0:
+            JOB_RESERVED -= 1
+
+
 def _begin_job_locked(entry):
     """Переключить CURRENT_JOB на задачу entry. Вызывать только под JOB_LOCK."""
     CURRENT_JOB.update({
@@ -1587,14 +1627,17 @@ def _job_dispatcher(entry):
 
 
 def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
-                        job_meta=None, mode=None):
+                        job_meta=None, mode=None, reserved: bool = False):
     """P3.013/P4.019: поставить задачу в FIFO-очередь или запустить сразу.
 
     Возвращает пару (job_id, reason): при успехе (job_id, ""), при отказе
     (None, причина) — причина фиксируется под JOB_LOCK, чтобы вызывающий код
     не угадывал её повторной проверкой после отпускания лока.
     mode="auto" — задача автоматических этапов раунда (OpenCode -> Google -> далее).
+    reserved=True — слот уже зарезервирован reserve_background_job() (AQ-037):
+    резервация снимается здесь независимо от исхода.
     """
+    global NEXT_JOB_ID, JOB_RESERVED
     if mode is None:
         mode = "sync" if sync_only else "run"
     if mode not in ("sync", "run", "auto"):
@@ -1602,21 +1645,19 @@ def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
     meta = job_meta if isinstance(job_meta, dict) else {}
     entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
     with JOB_LOCK:
-        # P4.019: во время диалога новые задачи очереди не запускаются.
-        if dialog_is_running():
-            return None, ("идёт диалог Google ↔ deepseek ↔ mimo — задача очереди "
-                          "не запускается одновременно с ним")
+        if reserved and JOB_RESERVED > 0:
+            JOB_RESERVED -= 1
+        # P4.019/AQ-036/037: диалог и переполнение очереди проверяются под
+        # JOB_LOCK, лимит учитывает и зарезервированные слоты.
+        reason = _job_reject_reason_locked()
+        if reason:
+            return None, reason
+        NEXT_JOB_ID += 1
+        entry["id"] = NEXT_JOB_ID
         if CURRENT_JOB["running"]:
-            # Переполнение очереди → (None, причина) → 409; откат копии inbox\
-            # в save_archive/start_round_run срабатывает как раньше.
-            if len(JOB_QUEUE) >= MAX_JOB_QUEUE:
-                return None, f"очередь задач переполнена (лимит {MAX_JOB_QUEUE})"
-            # Очередной id: id текущей задачи + её позиция в очереди + 1.
-            entry["id"] = CURRENT_JOB["id"] + len(JOB_QUEUE) + 1
             JOB_QUEUE.append(entry)
             CURRENT_JOB["queued"] = len(JOB_QUEUE)
             return entry["id"], ""
-        entry["id"] = CURRENT_JOB["id"] + 1
         _begin_job_locked(entry)
         job_id = entry["id"]
 
@@ -1747,12 +1788,22 @@ def start_round_run(project, date_key, round_no, base):
     content = _round_prompt_content(proj_dir, n, b)
     prompt_path = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
     input_sha = _round_input_sha256(proj_dir, n, b)
-    fname = _round_inbox_add(proj_dir, dk, n, b, content)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
     meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b,
             "input_sha256": input_sha}
+    # AQ-037: слот резервируется до записи в inbox, чтобы отклонённый запуск
+    # не оставлял файл, который может подхватить уже идущий feed.ps1.
+    reserved, busy = reserve_background_job()
+    if not reserved:
+        return 409, {"message": f"Не запущено: {busy}.", **meta}
+    try:
+        fname = _round_inbox_add(proj_dir, dk, n, b, content)
+    except Exception:
+        release_job_reservation()
+        raise
     job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
+        reserved=True,
     )
     if job_id is None:
         _round_inbox_remove(fname)
@@ -3227,7 +3278,7 @@ def start_dialog(question, max_turns=None, order=None, models=None,
     # порядок локов JOB_LOCK -> DIALOG_LOCK одинаков с start_background_job.
     with JOB_LOCK:
         with DIALOG_LOCK:
-            if CURRENT_JOB["running"] or JOB_QUEUE:
+            if CURRENT_JOB["running"] or JOB_QUEUE or JOB_RESERVED:
                 return 409, {
                     "message": "Идёт задача очереди — диалог не запускается одновременно с ней.",
                 }
@@ -3738,22 +3789,33 @@ def save_archive(project: str, slug: str, text: str, run: bool):
     if not content:
         raise ValueError("Пустой текст")
     date_key = datetime.now().strftime("%d%m%y")
-    with SAVE_LOCK:
-        fname = next_filename(slug)
-        base_dir = ARCHIVE / date_key / "Проекты" / project / "Вход"
-        base_dir.mkdir(parents=True, exist_ok=True)
-        target = base_dir / fname
-        atomic_write(target, content + "\n")
-        INBOX.mkdir(parents=True, exist_ok=True)
-        atomic_write(INBOX / fname, content + "\n")
+    # AQ-037: при run=True слот резервируется до записи в inbox; при отказе
+    # архивная копия сохраняется, а inbox-копия вообще не создаётся.
+    reserved, busy = (reserve_background_job() if run else (False, ""))
+    try:
+        with SAVE_LOCK:
+            fname = next_filename(slug)
+            base_dir = ARCHIVE / date_key / "Проекты" / project / "Вход"
+            base_dir.mkdir(parents=True, exist_ok=True)
+            target = base_dir / fname
+            atomic_write(target, content + "\n")
+            if not run or reserved:
+                INBOX.mkdir(parents=True, exist_ok=True)
+                atomic_write(INBOX / fname, content + "\n")
+    except Exception:
+        if run and reserved:
+            release_job_reservation()
+        raise
     prefix = f"Создан Анализ\\{date_key}\\Проекты\\{project}\\Вход\\{fname}\n"
     if run:
+        if not reserved:
+            return 409, {"message": (prefix + f"Не запущено: {busy}: файл сохранён в архиве, копия в inbox не создана; запустите позже.").strip()}
         job_id, busy = start_background_job(
-            sync_only=False, prefix=prefix, only_file=fname,
+            sync_only=False, prefix=prefix, only_file=fname, reserved=True,
         )
         if job_id is None:
-            # Симметрично start_round_run: копия в inbox не должна лежать
-            # необработанной; архивная копия в Вход\ остаётся.
+            # Непредвиденный отказ после резервации (например, изменился
+            # лимит): копию inbox убираем, архивная копия в Вход\ остаётся.
             with SAVE_LOCK:
                 try:
                     (INBOX / fname).unlink()
@@ -3863,9 +3925,12 @@ def health_payload() -> dict:
             cdp_alive = (st == 200)
         except (OSError, urllib.error.URLError):
             cdp_alive = False
+    # AQ-038: снимок задачи и dialog_running берутся под одним JOB_LOCK
+    # (иерархия JOB_LOCK -> DIALOG_LOCK), чтобы пара не была противоречивой.
     with JOB_LOCK:
         job_running = bool(CURRENT_JOB["running"])
         job_queued = len(JOB_QUEUE)
+        dialog_running = dialog_is_running()
     return {
         "opencode": bool(resolve_opencode()),
         "agentPrompt": (ROOT / "agent-prompt.txt").is_file(),
@@ -3875,7 +3940,7 @@ def health_payload() -> dict:
         "cdpError": "" if cdp_alive else cdp_err,
         "jobRunning": job_running,
         "jobQueued": job_queued,
-        "dialogRunning": dialog_is_running(),
+        "dialogRunning": dialog_running,
     }
 
 
@@ -3986,11 +4051,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
             self._send_json(404, {"message": "Строка архива не найдена"})
         elif parsed.path == "/api/job":
+            # P4.032/AQ-038: состояние диалога читается под тем же JOB_LOCK,
+            # что и снимок задачи (порядок JOB_LOCK -> DIALOG_LOCK).
             with JOB_LOCK:
                 job = dict(CURRENT_JOB)
                 job["queued"] = len(JOB_QUEUE)
-            # P4.032: состояние диалога видно на /queue и в опросе задачи.
-            job["dialog_running"] = dialog_is_running()
+                job["dialog_running"] = dialog_is_running()
             self._send_json(200, job)
         elif parsed.path == "/api/dialog":
             raw_since = (parse_qs(parsed.query).get("since") or [""])[0].strip()
@@ -4090,14 +4156,32 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send_json(code, result)
             else:
-                with SAVE_LOCK:
-                    INBOX.mkdir(parents=True, exist_ok=True)
-                    fname = next_filename(str(payload.get("slug") or ""))
-                    atomic_write(INBOX / fname, text.strip() + "\n")
+                run_flag = bool(payload.get("run"))
+                # AQ-037: слот резервируется до записи в inbox и для /api/save.
+                reserved, busy = (reserve_background_job() if run_flag else (False, ""))
+                if run_flag and not reserved:
+                    self._send_json(409, {"message": f"Не запущено: {busy}."})
+                    return
+                try:
+                    with SAVE_LOCK:
+                        INBOX.mkdir(parents=True, exist_ok=True)
+                        fname = next_filename(str(payload.get("slug") or ""))
+                        atomic_write(INBOX / fname, text.strip() + "\n")
+                except Exception:
+                    if run_flag and reserved:
+                        release_job_reservation()
+                    raise
                 prefix = f"Создан inbox\\{fname}\n"
-                if payload.get("run"):
-                    job_id, busy = start_background_job(sync_only=False, prefix=prefix)
+                if run_flag:
+                    job_id, busy = start_background_job(
+                        sync_only=False, prefix=prefix, reserved=True,
+                    )
                     if job_id is None:
+                        with SAVE_LOCK:
+                            try:
+                                (INBOX / fname).unlink()
+                            except OSError:
+                                pass
                         self._send_json(409, {"message": (prefix + f"Не запущено: {busy}.").strip()})
                         return
                     self._send_json(202, {
