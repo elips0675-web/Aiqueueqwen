@@ -43,14 +43,19 @@ P4.035–P4.036 (изоляция mcp-kb от google-ai и компактные 
 `git status --short` на чтение), правила достоверности в `dialog_prompt()`,
 инкрементальный `GET /api/dialog?since=N`, клиентский экспорт `.md`/`.txt`
 через `Blob`/`<a download>` и `confirm()` перед повторным стартом; `test-ui.py`
-расширен до 384 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
+расширен до 427 проверок (сценарии 28–34, включая Node-харнессы UI, плюс
 проверки правок аудита 26.12.2026: причина 409 при переполнении очереди и
 placeholder-поля моделей, сценарий 35: понятная ошибка «Каталог очереди не
 найден» в `round.py --root` и `dialog_turn()` с записью в лог хода вместо
 `WinError 267`; сценарий 36: прямой CDP-транспорт хода `google` через
 локальный mock CDP — нормальный ответ с готовностью по контейнеру ответа
 AI Mode, капча, `skipped` и продолжение диалога, отказ не-loopback URL до
-сети); волна 6
+сети; сценарий 37: авто-этапы раунда `POST /api/round/auto` и `round.py auto`
+— OpenCode → `.google.txt` → mock CDP → `Промты гугл\<N+1>`, цепочка
+`maxRounds=2`, остановка на `ACCEPT` без вызова Google, ошибка без CDP,
+капча с закрытием вкладки и логом `cdp_error`, 409 во время диалога,
+400 на неверные параметры, отсутствие мусора в `inbox\`/`queue-map.json`);
+волна 6
 (живой стенд) подтвердила: `opencode run --agent google-ai` → `Error: Free usage
 limit reached` (exit 1), живой 2-ходовый `round.py --root E:\Aiqueue dialog` —
 exit 0, `turn: 2` (ход `google` пропущен по квоте, `ollama/qwen2.5-coder:14b` —
@@ -135,7 +140,7 @@ Russian.` и задаёт режим только чтения, один из т
 | `opencode.jsonc` | Проектный конфиг OpenCode: deny-by-default allowlist для `queue-readonly` (чтение + пять MCP-инструментов `mcp-kb`) и `google-ai` (только `browser`/`skill browser`, `mcp-kb` запрещён, главная Google → «Режим ИИ» → `udm=50`) и MCP-сервер `mcp-kb` (P4.013/P4.014/P4.035) |
 | `ui.py` | Локальный веб-интерфейс: архив разборов (`/`), очередь (`/queue`), вложенные раунды, API раундов и карантинного экспорта, кнопки вставки/очистки поля, Python 3, stdlib |
 | `start-ui.cmd` | Запуск `ui.py` из каталога скрипта (`cd /d "%~dp0"`): корень очереди `AI_QUEUE_ROOT` → `D:\ai-queue` → `%~dp0`, затем `python "%~dp0ui.py"` (AQ-005) |
-| `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
+| `round.py` | Тонкая CLI-обёртка над функциями `ui.py`: `step` (сохранить ответ Google из `--text-file`/`--from-clipboard`, `--run` — запустить и дождаться `feed.ps1` с лимитом `--timeout`), `chat` (итог раунда, анализ модели из файла/буфера, копирование промта/вердикта), `auto` (авто-этапы OpenCode → Google CDP → следующий раунд), `sync`, `dialog`; буфер обмена через PowerShell UTF-8/Base64 |
 | `README.md` | Правила, структура, команды, API раундов и карантина, MCP, агент `google-ai`, модель угроз и приватность, «Ведение документации» |
 | `Что доделать.txt` | Бэклог: только открытые пункты (сейчас открытых пунктов нет, 0 / 70; все закрытые перенесены в `Что сделано.txt`) |
 | `Что сделано.txt` | Журнал закрытых фактов с доказательствами |
@@ -316,8 +321,9 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   таблица «Папка проекта | Дата | Вердикт Opencode | Промт гугл | Анализ
   deepseek | Анализ qwen | Анализ kimi | Анализ Claude», фильтры по проекту и
   дате, счётчик строк; клик по проекту открывает все артефакты строки (для
-  раунда — кнопки «Запустить Opencode», «Копировать промт для Google», а для
-  итога `ПРИНЯТЬ` — «Экспорт в карантин» с подтверждением `confirm()`), по
+  раунда — кнопки «Запустить Opencode», «Авто: OpenCode → Google → далее»,
+  «Копировать промт для Google», а для итога `ПРИНЯТЬ` — «Экспорт в
+  карантин» с подтверждением `confirm()`), по
   вердикту — модалку `Вердикт opencode\<N>\`, по промту и бейджам моделей —
   соответствующий текст. Сверху форма: выбор проекта, поле `slug`, textarea,
   кнопки «Сохранить .txt» (`run=false`), «Сохранить и скормить OpenCode»
@@ -370,6 +376,24 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   (`.verdict.txt`, `.log`, `.google.txt`); 202/409/400.
 - `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
   сохранить ответ Google в следующий `Промты гугл\<N+1>\<N+1>.txt`.
+- `POST /api/round/auto` (`project`, `dateKey?`, `round`, `base?`,
+  `maxRounds?`/`rounds?` 1…20, по умолчанию 1) — фоновая задача
+  `mode="auto"` (202/409): для каждого раунда `N` проверяет/запускает
+  OpenCode через `inbox\` + `feed.ps1 -OnlyFile` + `sync_archive_from_queue()`
+  (если вердикта ещё нет), берёт `.google.txt` и получает ответ Google AI
+  Mode через `dialog_google_cdp_turn()` (CDP loopback, лимит авто-вопроса
+  4000 симв. без обрезки, лог в `DIALOG_LOG_DIR` с `chrome-cdp`/`cdp_error`),
+  сохраняет ответ в `Промты гугл\<N+1>\<N+1>.txt`; при `maxRounds > 1`
+  повторяет цикл для нового раунда. `ПРИНЯТЬ`/`ОТКЛОНИТЬ`/`ACCEPT`/`REJECT`
+  останавливают с `auto.ok=true` без вызова Google; пустой промт Google или
+  достигнутый лимит раундов тоже `ok=true`; отсутствие файла раунда/CDP,
+  капча/сбой Google, ошибка OpenCode → `auto.ok=false` с понятным
+  `auto.stopReason`, созданные файлы сохраняются. `result.auto` содержит
+  `processed[]` по раундам и `nextRound`/`nextBase`/`nextPromptPath`.
+  Взаимно исключается с диалогом (409) и идёт в общей FIFO-очереди задач.
+  `Анализ ИИ чатов` автоматически не генерируется (провайдеры qwen/kimi/
+  claude не настроены; анализ сохраняется вручную). В UI — поле
+  «Авто-раундов», кнопка в форме/модалке и «Авто» в строке таблицы.
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
   `confirm: true`) — только итог `ПРИНЯТЬ`: карточка
   `quarantine\<SHA-256 входа>.md` (дата, проект, раунд, SHA-256 входа, ссылка
@@ -582,7 +606,10 @@ Windows (CON, NUL, COM1… — добавляется `_`).
   работу и следующий прогон вызвал бы LLM повторно) и возвращает
   `exit=timeout` с сообщением об остановке по лимиту; вывод
   `exit=<код>\n<stdout+stderr>`.
-- `round.py` (CLI): `step --project --round [--base] [--date-key] (--text-file F|- | --from-clipboard) [--timeout СЕК] [--run] [--copy prompt|verdict]`
+- `round.py` (CLI): `auto --project --round [--base] [--date-key] [--max-rounds N] [--timeout СЕК] [--json]`
+  — через `ui.start_round_auto` ставит фоновую задачу `mode="auto"`, ждёт
+  `_wait_job`, печатает этапы и возвращает exit 0 только при
+  `result.auto.ok=true`; `step --project --round [--base] [--date-key] (--text-file F|- | --from-clipboard) [--timeout СЕК] [--run] [--copy prompt|verdict]`
   — через `ui.save_round_prompt` сохраняет ответ Google, при `--run` ждёт
   завершения `CURRENT_JOB` через `_wait_job(ui, args.timeout)` (дедлайн по
   `time.monotonic()`, по умолчанию `JOB_WAIT_TIMEOUT = 1800` с; по истечении
@@ -813,7 +840,7 @@ LLM на временном `-Root` — exit 0, MCP-инструменты вы�
 P4.013, P4.014, P4.027, P4.018–P4.022, P4.025, P4.028, P4.031–P4.034; журнал
 P4.015, P4.011, P4.010, P4.009, P4.004, P4.003, P4.002, P4.001, P3.013,
 AQ-007, P4.030, P4.024, P4.023, P4.029, P4.026, P3.011, P3.012): `test-ui.py` —
-exit 0, **384 проверки**, включая сценарий 22 (заголовки безопасности CSP без
+exit 0, **427 проверок**, включая сценарий 22 (заголовки безопасности CSP без
 сторонних источников и `nosniff` у `/`, `/queue`, `/api/state`, `/api/nope`;
 `Sec-Fetch-Site` cross-site/same-site → 403 без файла в inbox, same-origin/none
 → 200; chunked-тело и сырой POST без `Content-Length` → 411 без создания

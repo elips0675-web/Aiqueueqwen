@@ -5,6 +5,7 @@
   python round.py --root D:\\ai-queue step --project "Ai queue" --round 2 --base 2 --text-file answer.txt --run
   python round.py chat --project "Ai queue" --round 1 --base 1 --copy prompt
   python round.py chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
+  python round.py --root D:\\ai-queue auto --project "Ai queue" --round 1 --base 1 --max-rounds 1
   python round.py --root D:\\ai-queue dialog --question "как связать opencode и Режим ИИ Google"
   python round.py --root D:\\ai-queue sync --json
 """
@@ -188,6 +189,45 @@ def cmd_step(args, ui):
     return 0 if "exit=0" in output else 1
 
 
+def cmd_auto(args, ui):
+    code, result = ui.start_round_auto(
+        args.project, args.date_key, args.round,
+        args.base or args.round, args.max_rounds,
+    )
+    if code not in (200, 202):
+        print(result.get("message") or f"HTTP {code}")
+        return 1
+    print(result.get("message") or f"HTTP {code}")
+    job = _wait_job(ui, args.timeout)
+    output = job.get("output") or ""
+    res = job.get("result")
+    if res is None:
+        try:
+            res = ui.round_result(
+                args.project, result.get("dateKey") or args.date_key,
+                result.get("round") or args.round,
+                result.get("base") or args.base or str(args.round),
+            )
+        except (OSError, ValueError, TypeError):
+            res = None
+    if args.json:
+        print(json.dumps({
+            "job": job,
+            "round": res,
+            "auto": (res or {}).get("auto"),
+        }, ensure_ascii=False, indent=2))
+    else:
+        if output:
+            print(output)
+        if res:
+            _print_chat(res)
+            auto = res.get("auto") or {}
+            if auto:
+                print(f"Авто: {'готово' if auto.get('ok') else 'ошибка'} — "
+                      f"{auto.get('stopReason', '')}")
+    return 0 if bool(((res or {}).get("auto") or {}).get("ok")) else 1
+
+
 def cmd_chat(args, ui):
     n = ui.parse_round_no(args.round)
     base = ui.sanitize_base(args.base, n)
@@ -348,6 +388,18 @@ def build_parser():
                           help="взять текст анализа из буфера обмена (с --model)")
     chat.add_argument("--json", action="store_true")
     chat.set_defaults(func=cmd_chat)
+
+    auto = sub.add_parser(
+        "auto",
+        help="автоматически: OpenCode -> Google AI Mode (CDP) -> следующий раунд",
+    )
+    add_common(auto)
+    auto.add_argument("--max-rounds", dest="max_rounds", type=int, default=1,
+                      help="сколько раундов пройти за запуск (1..20; 1 = текущий раунд)")
+    auto.add_argument("--timeout", type=float, default=JOB_WAIT_TIMEOUT,
+                      help=f"сколько ждать завершения задачи, с (по умолчанию {JOB_WAIT_TIMEOUT})")
+    auto.add_argument("--json", action="store_true")
+    auto.set_defaults(func=cmd_auto)
 
     dialog = sub.add_parser(
         "dialog", help="диалог Google <-> deepseek <-> mimo в памяти, без txt-файлов"

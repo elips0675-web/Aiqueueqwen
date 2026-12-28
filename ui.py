@@ -271,6 +271,9 @@ HTML_ARCHIVE = """<!doctype html>
         <option value="claude">claude</option>
       </select>
     </label>
+    <label>Авто-раундов
+      <input id="auto-rounds" type="number" min="1" max="20" value="1" style="width:90px">
+    </label>
   </div>
   <div class="row">
     <button type="button" onclick="pasteFromClipboard()">Вставить из буфера</button>
@@ -283,6 +286,7 @@ HTML_ARCHIVE = """<!doctype html>
     <button onclick="saveRoundAnalysis()">Анализ модели → папка</button>
     <button onclick="saveNextRound(false)">Следующий раунд</button>
     <button onclick="saveNextRound(true)">Следующий раунд → OpenCode</button>
+    <button class="primary" onclick="autoRoundForm()">Авто: OpenCode → Google → далее</button>
     <button onclick="loadArchive()">Обновить</button>
   </div>
   <pre id="msg" class="out"></pre>
@@ -641,12 +645,14 @@ function render(){
         <span class="status">${esc(r.status || '')}</span>
       </td>`);
     let ocHtml = '<span class="empty">—</span>';
+    const autoBtn = (r.round && (r.inputExists || r.input))
+      ? ` <button class="act" onclick="autoRound(${idx})">Авто</button>` : '';
     if (r.opencode && r.opencode.length){
       const last = r.opencode[r.opencode.length - 1];
       const pills = r.opencode.length > 1 ? `<span class="pill">×${r.opencode.length}</span>` : '';
-      ocHtml = `<span class="badge ${verClass(last.verdict)}" onclick="openOpencode(${idx})">${esc(last.verdict)}</span>${pills}`;
+      ocHtml = `<span class="badge ${verClass(last.verdict)}" onclick="openOpencode(${idx})">${esc(last.verdict)}</span>${pills}${autoBtn}`;
     } else if (r.round && (r.inputExists || r.input)){
-      ocHtml = `<button class="act" onclick="runRound(${idx})">Запустить Opencode</button>`;
+      ocHtml = `<button class="act" onclick="runRound(${idx})">Запустить Opencode</button>${autoBtn}`;
     }
     tr.insertAdjacentHTML('beforeend', `<td>${ocHtml}</td>`);
     const ph = r.prompt && r.prompt.exists
@@ -678,6 +684,7 @@ async function openDetail(i){
   if (round){
     html += `<div class="row" style="margin-bottom:8px">
       <button class="primary act" onclick="runRound(${i})">Запустить Opencode</button>
+      <button class="act" onclick="autoRound(${i})">Авто: OpenCode → Google → далее</button>
       ${r.prompt && r.prompt.exists ? `<button class="act" onclick="copyPrompt(${i})">Копировать промт для Google</button>` : ''}
     </div>`;
   }
@@ -795,6 +802,10 @@ async function pollJob(){
     } else {
       let text = job.output || job.last_output || 'Готово.';
       const res = job.result;
+      if (res && res.auto) {
+        text += '\\n' + (res.auto.ok ? 'Авто-этапы: готово' : 'Авто-этапы: ошибка')
+          + (res.auto.stopReason ? ' — ' + res.auto.stopReason : '');
+      }
       if (res && res.google_prompt) {
         try {
           await navigator.clipboard.writeText(res.google_prompt);
@@ -852,6 +863,23 @@ function saveNextRound(run){
   const f = roundForm();
   postJson('/api/round/next', {
     project: f.project, fromRound: f.round, text: f.text, run: !!run
+  });
+}
+function autoRoundForm(){
+  const f = roundForm();
+  const mr = Number(document.getElementById('auto-rounds').value || 1);
+  postJson('/api/round/auto', {
+    project: f.project, round: f.round, base: f.base || f.round, maxRounds: mr
+  });
+}
+function autoRound(i){
+  const r = DATA[i];
+  if (!r || !r.round) return;
+  const mrEl = document.getElementById('auto-rounds');
+  const mr = Number((mrEl && mrEl.value) || 1);
+  closeModal();
+  postJson('/api/round/auto', {
+    project: r.project, dateKey: r.dateKey, round: r.round, base: r.base, maxRounds: mr
   });
 }
 function runRound(i){
@@ -1289,6 +1317,8 @@ def _begin_job_locked(entry):
 
 def _run_job(entry):
     """Выполнить одну задачу очереди: вернёт (итоговый текст, снимок раунда)."""
+    if entry["mode"] == "auto":
+        return _run_auto_job(entry)
     sync_only = entry["mode"] == "sync"
     only_file = entry["only_file"]
     meta = entry["meta"]
@@ -1354,14 +1384,19 @@ def _job_dispatcher(entry):
             entry = None
 
 
-def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "", job_meta=None):
+def start_background_job(sync_only: bool, prefix: str = "", only_file: str = "",
+                        job_meta=None, mode=None):
     """P3.013/P4.019: поставить задачу в FIFO-очередь или запустить сразу.
 
     Возвращает пару (job_id, reason): при успехе (job_id, ""), при отказе
     (None, причина) — причина фиксируется под JOB_LOCK, чтобы вызывающий код
     не угадывал её повторной проверкой после отпускания лока.
+    mode="auto" — задача автоматических этапов раунда (OpenCode -> Google -> далее).
     """
-    mode = "sync" if sync_only else "run"
+    if mode is None:
+        mode = "sync" if sync_only else "run"
+    if mode not in ("sync", "run", "auto"):
+        raise ValueError(f"Неизвестный режим задачи: {mode!r}")
     meta = job_meta if isinstance(job_meta, dict) else {}
     entry = {"mode": mode, "prefix": prefix, "only_file": only_file, "meta": meta}
     with JOB_LOCK:
@@ -1438,19 +1473,18 @@ def save_round_analysis(project, date_key, round_no, base, model, text):
     }
 
 
-def start_round_run(project, date_key, round_no, base):
-    n = parse_round_no(round_no)
-    b = sanitize_base(base, n)
-    if not b:
-        raise ValueError("Укажите имя файла раунда")
-    proj_dir = resolve_project_dir(project, date_key)
-    dk = project_date_key(proj_dir)
+def _round_prompt_content(proj_dir: Path, n: int, b: str) -> str:
     prompt_path = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
     if not prompt_path.is_file():
         raise ValueError(f"Не найден файл раунда: {rel_path(prompt_path)}")
     content = read_text(prompt_path)
     if not content:
         raise ValueError(f"Пустой файл раунда: {rel_path(prompt_path)}")
+    return content
+
+
+def _round_inbox_add(proj_dir: Path, dk: str, n: int, b: str, content: str):
+    """Положить вход раунда в inbox и связать его с проектом в queue-map.json."""
     with SAVE_LOCK:
         fname = next_filename(f"{proj_dir.name}-r{n}-{b}")
         INBOX.mkdir(parents=True, exist_ok=True)
@@ -1463,26 +1497,291 @@ def start_round_run(project, date_key, round_no, base):
             "base": b,
         }
         write_queue_map(qmap)
+    return fname
+
+
+def _round_inbox_remove(fname: str):
+    with SAVE_LOCK:
+        try:
+            (INBOX / fname).unlink()
+        except OSError:
+            pass
+        qmap = read_queue_map()
+        if qmap.pop(fname, None) is not None:
+            write_queue_map(qmap)
+
+
+def start_round_run(project, date_key, round_no, base):
+    n = parse_round_no(round_no)
+    b = sanitize_base(base, n)
+    if not b:
+        raise ValueError("Укажите имя файла раунда")
+    proj_dir = resolve_project_dir(project, date_key)
+    dk = project_date_key(proj_dir)
+    content = _round_prompt_content(proj_dir, n, b)
+    prompt_path = proj_dir / "Промты гугл" / str(n) / (b + ".txt")
+    fname = _round_inbox_add(proj_dir, dk, n, b, content)
     prefix = f"Раунд {n} ({b}) — {proj_dir.name}: {rel_path(prompt_path)}\n"
     meta = {"project": proj_dir.name, "dateKey": dk, "round": n, "base": b}
     job_id, busy = start_background_job(
         sync_only=False, prefix=prefix, only_file=fname, job_meta=meta,
     )
     if job_id is None:
-        with SAVE_LOCK:
-            try:
-                (INBOX / fname).unlink()
-            except OSError:
-                pass
-            qmap = read_queue_map()
-            qmap.pop(fname, None)
-            write_queue_map(qmap)
+        _round_inbox_remove(fname)
         return 409, {"message": f"Не запущено: {busy}.", **meta}
     return 202, {
         "job_id": job_id,
         "message": f"Запущена задача #{job_id}: раунд {n}, {b}.",
         **meta,
     }
+
+
+# --- Автоматические этапы раунда: OpenCode -> Google AI Mode -> следующий раунд ---
+# Один фоновый job (mode="auto") проходит раунды последовательно:
+#   1) если вердикта ещё нет — кладёт Промты гугл\<N>\<base>.txt в inbox,
+#      запускает feed.ps1 -OnlyFile и раскладывает результат в Вердикт opencode\<N>;
+#   2) берёт .google.txt (промт для Google AI Mode) и получает ответ через CDP;
+#   3) сохраняет ответ в Промты гугл\<N+1>\<N+1>.txt;
+#   4) при maxRounds > 1 повторяет шаги 1–3 уже для следующего раунда.
+# Внешние «Анализ ИИ чатов» не выдумываются: для них нет настроенных провайдеров.
+ROUND_AUTO_MAX_ROUNDS = 20
+ROUND_GOOGLE_QUESTION_MAX = 4000
+
+
+def _parse_max_rounds(raw) -> int:
+    if isinstance(raw, bool):
+        raise ValueError("maxRounds должен быть целым числом")
+    try:
+        n = int(raw if raw not in (None, "") else 1)
+    except (TypeError, ValueError):
+        raise ValueError("maxRounds должен быть целым числом")
+    if n < 1 or n > ROUND_AUTO_MAX_ROUNDS:
+        raise ValueError(f"maxRounds должен быть от 1 до {ROUND_AUTO_MAX_ROUNDS}")
+    return n
+
+
+def start_round_auto(project, date_key, round_no, base, max_rounds=1):
+    """Запустить автоматические этапы раунда в фоновой задаче (202/409)."""
+    n = parse_round_no(round_no)
+    b = sanitize_base(base, n)
+    if not b:
+        raise ValueError("Укажите имя файла раунда")
+    mr = _parse_max_rounds(max_rounds)
+    if n + mr > 999999:
+        raise ValueError("Номер следующего раунда вне диапазона")
+    proj_dir = resolve_project_dir(project, date_key)
+    dk = project_date_key(proj_dir)
+    # Проверяем стартовый промт до постановки в очередь: иначе 202 без данных.
+    _round_prompt_content(proj_dir, n, b)
+    meta = {
+        "project": proj_dir.name, "dateKey": dk, "round": n, "base": b,
+        "maxRounds": mr,
+    }
+    prefix = (f"Авто-этапы {proj_dir.name}: раунд {n} ({b}), "
+              f"раундов: {mr}\n")
+    job_id, busy = start_background_job(
+        sync_only=False, prefix=prefix, only_file="", job_meta=meta, mode="auto",
+    )
+    if job_id is None:
+        return 409, {"message": f"Не запущено: {busy}.", **meta}
+    return 202, {
+        "job_id": job_id,
+        "message": f"Запущена задача #{job_id}: авто-этапы раунда {n} ({b}), раундов: {mr}.",
+        **meta,
+    }
+
+
+def _auto_round_google_turn(prompt: str, round_no: int):
+    """Ход Google AI Mode для .google.txt с логом в DIALOG_LOG_DIR."""
+    started = time.monotonic()
+    cdp_env = dialog_google_cdp_target()
+    agent = "chrome-cdp"
+    model = cdp_env
+    out = ""
+    err = ""
+    exit_code = None
+    error_msg = ""
+    try:
+        if not ROOT.is_dir():
+            error_msg = f"Каталог очереди не найден: {ROOT}"
+            return False, "", error_msg
+        ok, text, err_text = dialog_google_cdp_turn(
+            prompt, timeout=DIALOG_TURN_TIMEOUT,
+            question_max=ROUND_GOOGLE_QUESTION_MAX, truncate_question=False,
+        )
+        if ok:
+            exit_code = 0
+            out = text
+            return True, text, ""
+        exit_code = "cdp_error"
+        err = err_text
+        error_msg = err_text
+        return False, "", error_msg
+    finally:
+        write_dialog_log(
+            round_no, "google", agent, model, time.monotonic() - started,
+            exit_code, prompt, out, err, error_msg,
+        )
+
+
+def _feed_output_ok(output: str) -> bool:
+    text = str(output or "").lstrip()
+    return text == "exit=0" or text.startswith("exit=0\n") or text.startswith("exit=0\r\n")
+
+
+def _run_auto_job(entry):
+    """Выполнить автоматические этапы раундов; вернуть (текст, снимок)."""
+    meta = entry["meta"]
+    project = str(meta.get("project") or "")
+    dk = str(meta.get("dateKey") or "")
+    start_round = int(meta.get("round") or 1)
+    start_base = str(meta.get("base") or start_round)
+    max_rounds = int(meta.get("maxRounds") or 1)
+    lines = [str(entry.get("prefix") or "").strip()]
+    summary = {
+        "ok": False,
+        "project": project,
+        "dateKey": dk,
+        "startRound": start_round,
+        "startBase": start_base,
+        "maxRounds": max_rounds,
+        "endRound": start_round,
+        "endBase": start_base,
+        "processed": [],
+        "nextRound": None,
+        "nextBase": "",
+        "nextPromptPath": "",
+        "stopReason": "",
+    }
+    last_res = None
+    cur_round = start_round
+    cur_base = start_base
+    try:
+        proj_dir = resolve_project_dir(project, dk)
+        dk = project_date_key(proj_dir)
+        summary["dateKey"] = dk
+        for step in range(max_rounds):
+            cur_round = start_round + step
+            cur_base = start_base if step == 0 else str(cur_round)
+            summary["endRound"] = cur_round
+            summary["endBase"] = cur_base
+            # Если файла раунда нет — это ошибка, а не молчаливый пропуск.
+            _ = _round_prompt_content(proj_dir, cur_round, cur_base)
+            res = round_result(project, dk, cur_round, cur_base)
+            started_oc = False
+            if not res.get("verdict"):
+                lines.append(f"Раунд {cur_round} ({cur_base}): запуск OpenCode...")
+                content = _round_prompt_content(proj_dir, cur_round, cur_base)
+                fname = _round_inbox_add(proj_dir, dk, cur_round, cur_base, content)
+                feed_out = run_feed(sync_only=False, only_file=fname)
+                lines.append(feed_out)
+                sync_archive_from_queue()
+                started_oc = True
+                res = round_result(project, dk, cur_round, cur_base)
+                if not _feed_output_ok(feed_out):
+                    raise RuntimeError(
+                        f"OpenCode не завершил раунд {cur_round}: {first_line(feed_out) or 'нет вывода'}"
+                    )
+            else:
+                lines.append(f"Раунд {cur_round} ({cur_base}): вердикт уже есть — OpenCode пропущен.")
+            last_res = res
+            verdict = str(res.get("verdict") or "").strip()
+            if not verdict:
+                raise RuntimeError(f"Раунд {cur_round}: вердикт OpenCode не найден")
+            head = verdict_first_line(verdict)
+            proc = {
+                "round": cur_round,
+                "base": cur_base,
+                "opencodeStarted": started_oc,
+                "verdictShort": res.get("verdict_short") or first_line(verdict),
+                "verdictPath": res.get("verdict_path") or "",
+                "googlePromptPath": res.get("google_prompt_path") or "",
+                "googleCalled": False,
+            }
+            summary["processed"].append(proc)
+            lines.append(f"Раунд {cur_round}: вердикт — {proc['verdictShort'] or '—'}")
+            if head.startswith(("ПРИНЯТЬ", "ОТКЛОНИТЬ", "ACCEPT", "REJECT")):
+                summary["stopReason"] = (
+                    f"раунд {cur_round}: вердикт {first_line(verdict)} — "
+                    "Google-раунд не требуется"
+                )
+                lines.append(summary["stopReason"])
+                summary["ok"] = True
+                break
+            google_prompt = str(res.get("google_prompt") or "").strip()
+            if not google_prompt or google_prompt in ("-", "—", "–", "->"):
+                if head.startswith(("УТОЧНИТЬ", "CLARIFY")):
+                    raise RuntimeError(
+                        f"Раунд {cur_round}: OpenCode не создал промт Google "
+                        "(нет .google.txt или он пуст)"
+                    )
+                summary["stopReason"] = (
+                    f"раунд {cur_round}: промт Google пуст — следующий раунд не создан"
+                )
+                lines.append(summary["stopReason"])
+                summary["ok"] = True
+                break
+            lines.append(
+                f"Раунд {cur_round}: отправка промта Google в AI Mode (CDP, "
+                f"{len(google_prompt)} симв.)..."
+            )
+            ok_g, answer, err_g = _auto_round_google_turn(google_prompt, cur_round)
+            if not ok_g:
+                raise RuntimeError(f"Раунд {cur_round}: Google AI Mode — {err_g}")
+            proc["googleCalled"] = True
+            lines.append(f"Раунд {cur_round}: ответ Google получен ({len(answer)} симв.)")
+            next_n = cur_round + 1
+            next_base = str(next_n)
+            code_save, info_save = save_round_prompt(
+                project, dk, next_n, next_base, answer, run=False,
+            )
+            if code_save != 200:
+                raise RuntimeError(
+                    f"Раунд {cur_round}: не удалось сохранить следующий раунд: "
+                    f"{info_save.get('message') or code_save}"
+                )
+            proc["nextRound"] = next_n
+            proc["nextBase"] = next_base
+            proc["nextPromptPath"] = info_save.get("path", "")
+            summary["nextRound"] = next_n
+            summary["nextBase"] = next_base
+            summary["nextPromptPath"] = info_save.get("path", "")
+            lines.append(
+                f"Раунд {cur_round}: ответ Google сохранён в следующий раунд — "
+                f"{info_save.get('path', '')}"
+            )
+            if step + 1 >= max_rounds:
+                summary["stopReason"] = (
+                    f"достигнут лимит раундов ({max_rounds}); "
+                    f"сохранён промт раунда {next_n}"
+                )
+                lines.append(summary["stopReason"])
+                summary["ok"] = True
+                break
+    except Exception as exc:  # noqa: BLE001 - задача должна завершиться с понятным итогом
+        summary["ok"] = False
+        summary["error"] = str(exc)
+        summary["stopReason"] = str(exc)
+        lines.append(f"Ошибка: {exc}")
+        if last_res is None:
+            try:
+                last_res = round_result(project, dk, cur_round, cur_base)
+            except (OSError, ValueError, TypeError):
+                last_res = None
+    if not summary["stopReason"]:
+        summary["stopReason"] = "этапы завершены"
+        summary["ok"] = True
+    lines.append(f"Итог авто-этапов: {'готово' if summary['ok'] else 'ошибка'} — {summary['stopReason']}")
+    if last_res is None:
+        result = {
+            "project": project, "dateKey": dk, "round": cur_round, "base": cur_base,
+            "status": "", "verdict_path": "", "verdict": "", "verdict_short": "",
+            "google_prompt_path": "", "google_prompt": "", "log_path": "",
+        }
+    else:
+        result = dict(last_res)
+    result["auto"] = summary
+    return "\n".join(lines).strip(), result
 
 
 def start_next_round(project, date_key, from_round, text, run=False):
@@ -1867,16 +2166,33 @@ def dialog_google_search_base() -> str:
     return base.rstrip("/")
 
 
-def dialog_google_target_url(question) -> str:
-    """Целевой URL Google AI Mode: только текст темы (<= 1000 симв.), без
-    содержимого файлов и базы знаний."""
-    q = str(question or "").strip()[:DIALOG_GOOGLE_QUESTION_MAX]
+def _dialog_google_max_len(max_len=None) -> int:
+    if max_len is None:
+        return DIALOG_GOOGLE_QUESTION_MAX
+    try:
+        value = int(max_len)
+    except (TypeError, ValueError):
+        return DIALOG_GOOGLE_QUESTION_MAX
+    return max(1, value)
+
+
+def dialog_google_target_url(question, max_len=None, truncate=True) -> str:
+    """Целевой URL Google AI Mode: только текст темы, без содержимого файлов
+    и базы знаний. Для диалога по умолчанию <= 1000 символов (как раньше);
+    авто-этапам раунда разрешён явный max_len без молчаливой обрезки."""
+    limit = _dialog_google_max_len(max_len)
+    q = str(question or "").strip()
+    if len(q) > limit:
+        if truncate:
+            q = q[:limit]
+        else:
+            raise ValueError(f"Вопрос длиннее {limit} символов")
     if not q:
         raise ValueError("Пустой вопрос")
     return dialog_google_search_base() + "?q=" + quote(q, safe="") + "&udm=50"
 
 
-def dialog_google_url_ok(url):
+def dialog_google_url_ok(url, max_len=None):
     """Проверка целевого URL Google AI Mode. -> (ok, ошибка).
     При стандартной базе разрешены только https://www.google.com/* и
     https://*.google.com/*; file://, chrome:// и чужие домены запрещены."""
@@ -1912,8 +2228,9 @@ def dialog_google_url_ok(url):
     q = parse_qs(parts.query).get("q", [""])[0]
     if not q.strip():
         return False, "в URL отсутствует вопрос q"
-    if len(q) > DIALOG_GOOGLE_QUESTION_MAX:
-        return False, f"вопрос в q длиннее {DIALOG_GOOGLE_QUESTION_MAX} символов"
+    limit = _dialog_google_max_len(max_len)
+    if len(q) > limit:
+        return False, f"вопрос в q длиннее {limit} символов"
     return True, ""
 
 
@@ -2069,7 +2386,7 @@ def _cdp_wait_response(sock, req_id, deadline):
             return obj
 
 
-def dialog_google_cdp_turn(question, timeout):
+def dialog_google_cdp_turn(question, timeout, question_max=None, truncate_question=True):
     """Ход google через Chrome DevTools Protocol (stdlib, без зависимостей).
     -> (ok, text, error). Вкладка всегда закрывается в finally."""
     limit = float(timeout) if timeout else float(DIALOG_TURN_TIMEOUT)
@@ -2079,10 +2396,12 @@ def dialog_google_cdp_turn(question, timeout):
     if not ok_base:
         return False, "", base_err
     try:
-        target_url = dialog_google_target_url(question)
+        target_url = dialog_google_target_url(
+            question, max_len=question_max, truncate=truncate_question,
+        )
     except ValueError as exc:
         return False, "", str(exc)
-    ok_url, url_err = dialog_google_url_ok(target_url)
+    ok_url, url_err = dialog_google_url_ok(target_url, max_len=question_max)
     if not ok_url:
         return False, "", "Недопустимый URL Google AI Mode: " + url_err
     tab_id = ""
@@ -3493,6 +3812,22 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("fromRound"),
                     text,
                     bool(payload.get("run")),
+                )
+            except ValueError as exc:
+                self._send_json(400, {"message": str(exc)})
+                return
+            self._send_json(code, result)
+        elif path == "/api/round/auto":
+            try:
+                max_rounds = payload.get("maxRounds")
+                if max_rounds is None:
+                    max_rounds = payload.get("rounds", 1)
+                code, result = start_round_auto(
+                    str(payload.get("project") or ""),
+                    payload.get("dateKey"),
+                    payload.get("round"),
+                    payload.get("base") or payload.get("round"),
+                    max_rounds,
                 )
             except ValueError as exc:
                 self._send_json(400, {"message": str(exc)})

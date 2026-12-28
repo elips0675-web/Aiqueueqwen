@@ -158,6 +158,10 @@ OpenCode в режиме только чтения и раскладывает �
   `sync` раскладывает вердикты/промты/логи консольного прогона `feed.ps1`
   в `Анализ\` — то же, что кнопка «Обновить» в интерфейсе, но из консоли
   (P3.012): `python round.py --root <корень> sync [--json]`.
+  `auto` запускает автоматические этапы раунда (`POST /api/round/auto`):
+  `--max-rounds` (1…20, по умолчанию 1), `--timeout` и `--json`; ждёт
+  завершения фоновой задачи, печатает этапы и возвращает exit 0 только при
+  `auto.ok=true`, иначе exit 1.
   `step` принимает `--timeout <сек>` (предел ожидания `_wait_job`, по умолчанию
   1800 с; по истечении — ошибка и exit 1) и источник текста `--text-file` или
   `--from-clipboard` (обязательно одно из двух); `chat --model <модель>` тоже
@@ -234,6 +238,9 @@ python D:\ai-queue\round.py --root D:\ai-queue step --project "Ai queue" --round
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --copy prompt
 python D:\ai-queue\round.py --root D:\ai-queue chat --project "Ai queue" --round 1 --base 1 --model deepseek --text-file analysis.txt
 
+# авто-этапы раунда: OpenCode -> Google AI Mode (CDP) -> следующий раунд
+python D:\ai-queue\round.py --root D:\ai-queue auto --project "Ai queue" --round 1 --base 1 --max-rounds 1
+
 # подхват консольного прогона feed.ps1 в архив Анализ\ (вердикты, промты, логи)
 python D:\ai-queue\round.py --root D:\ai-queue sync --json
 
@@ -295,6 +302,39 @@ dialog_running}`: `queued` — число задач в FIFO-очереди (а�
   `Вердикт opencode\<N>\`: `.verdict.txt`, `.log`, `.google.txt`; 202/409.
 - `POST /api/round/next` (`project`, `dateKey?`, `fromRound?`, `text`, `run?`) —
   сохранить ответ Google в `Промты гугл\<N+1>\<N+1>.txt` (следующий раунд).
+- `POST /api/round/auto` (`project`, `dateKey?`, `round`, `base?`,
+  `maxRounds?` или `rounds?`, 1…20, по умолчанию 1) — фоновая задача
+  `mode="auto"` (202/409): автоматически проходит этапы раунда, не требуя
+  ручного копирования между папками. Для каждого раунда `N` (старт с `round`,
+  `base`; далее `N+1` и `base=N+1`): если вердикта ещё нет — кладёт
+  `Промты гугл\<N>\<base>.txt` в `inbox\` с записью в `queue-map.json`,
+  запускает `feed.ps1 -OnlyFile` и раскладывает результат в
+  `Вердикт opencode\<N>\` (вердикт, `.google.txt`, `.log`); затем берёт
+  `.google.txt` и получает ответ Google AI Mode через CDP
+  (`DIALOG_GOOGLE_CDP_URL`, loopback; лог хода — в `DIALOG_LOG_DIR`, вне
+  `ROOT`; лимит авто-вопроса 4000 симв. без молчаливой обрезки), сохраняет
+  ответ в `Промты гугл\<N+1>\<N+1>.txt` и при `maxRounds > 1` повторяет
+  цикл для нового раунда. Останавливается с `auto.ok=true` на вердикте
+  `ПРИНЯТЬ`/`ОТКЛОНИТЬ`/`ACCEPT`/`REJECT` (Google не вызывается, следующий
+  раунд не создаётся), на пустом промте Google или по достижении
+  `maxRounds` (сохранённый промт следующего раунда ждёт запуска). При
+  отсутствии CDP, капче/сбое Google, ошибке OpenCode или отсутствии файла
+  раунда `auto.ok=false` с понятной `auto.stopReason`; уже созданные файлы
+  (например, вердикт) остаются в архиве. Результат задачи
+  (`/api/job.result.auto`) содержит `processed[]` по раундам
+  (`opencodeStarted`, `verdictShort`, `verdictPath`, `googlePromptPath`,
+  `googleCalled`, `nextRound`, `nextBase`, `nextPromptPath`) и итоговые
+  `nextRound`/`nextBase`/`nextPromptPath`. Задача взаимно исключается с
+  диалогом (409, пока идёт диалог) и встаёт в общую FIFO-очередь задач.
+  Автогенерация `Анализ ИИ чатов` не выполняется: внешние модели
+  qwen/kimi/claude и их провайдеры в проекте не настроены, а выдумывать
+  анализ нельзя — он сохраняется вручную (`/api/round/analysis` или
+  `round.py chat --model`). В UI действия — «Авто-раундов» + кнопка
+  «Авто: OpenCode → Google → далее» в форме и модалке, и кнопка «Авто» в
+  строке таблицы. Для UI-запуска `ui.py` должен получить
+  `DIALOG_GOOGLE_CDP_URL` (например, через `start-dialog.cmd` или переменную
+  окружения перед `start-ui.cmd`); без неё задача завершится с понятной
+  ошибкой «CDP URL не задан», сохранив вердикт OpenCode.
 - `POST /api/quarantine/export` (`project`, `dateKey?`, `round?`, `base`,
   `confirm: true`) — карточка карантина
   `quarantine\<SHA-256 входа>.md` только для вердикта `ПРИНЯТЬ` (ссылка на
@@ -455,7 +495,7 @@ deepseek/mimo/ollama (таймаут хода 420 с, `taskkill /T /F` как в
 блокирует и может идти одновременно с ним — это осознанное ограничение
 (P4.019). Внутри `ui.py` диалог и фоновые задачи очереди (`/api/run`,
 `/api/archive/save` с `run: true`, `/api/round/prompt|run|next` с `run`,
-`/api/save` с `run: true`) взаимно исключаются: пока идёт диалог, запуск
+`/api/round/auto`, `/api/save` с `run: true`) взаимно исключаются: пока идёт диалог, запуск
 задачи очереди получает 409 «идёт диалог…» (копия `inbox\` откатывается,
 архивная копия остаётся), а пока идёт задача очереди или в `JOB_QUEUE` есть
 ожидающие, `POST /api/dialog/start` получает 409 «Идёт задача очереди…»;
@@ -490,8 +530,9 @@ DevTools Protocol: Python (только stdlib — минимальный кли
 Ограничения: `DIALOG_GOOGLE_CDP_URL` принимается только loopback —
 `http://127.0.0.1:<port>` или `http://localhost:<port>` (внешние хосты,
 `https`, не-http схемы, путь/query/fragment отклоняются до сетевого запроса);
-целевой URL строится из текста темы `question` (до 1000 символов, без
-содержимого файлов и базы знаний) и базы `DIALOG_GOOGLE_SEARCH_BASE` (по
+целевой URL строится из текста темы `question` (в диалоге до 1000 символов;
+в авто-этапах раунда — до 4000 символов без молчаливой обрезки; содержимое
+файлов и базы знаний в URL не кладётся) и базы `DIALOG_GOOGLE_SEARCH_BASE` (по
 умолчанию `https://www.google.com/search`, `?q=<encoded question>&udm=50`);
 при стандартной базе разрешены только `https://www.google.com/*` и
 `https://*.google.com/*`, а `file://`, `chrome://` и чужие домены запрещены.
